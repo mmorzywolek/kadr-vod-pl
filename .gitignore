@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+catalog.db
+catalog.db-shm
+catalog.db-wal
+.imdb_ratings_cache.tsv.gz
+.env
+.env.*
+.DS_Store

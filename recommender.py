@@ -1,0 +1,711 @@
+"""Fast local Discovery & explainable Recommender engine built on NumPy."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from typing import Any
+
+import numpy as np
+
+from providers import MONETIZATION_LABELS, PROVIDER_BY_SLUG
+
+TOKEN_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9]{2,}")
+
+STOP_WORDS = {
+    # Polish
+    "i", "w", "z", "na", "do", "od", "po", "za", "o", "ze", "się", "sie", "nie",
+    "to", "jest", "są", "sa", "jak", "że", "ze", "dla", "przez", "przy", "bez",
+    "ale", "lub", "czy", "oraz", "jego", "jej", "ich", "ten", "ta", "te", "tym",
+    "który", "która", "które", "których", "gdy", "kiedy", "gdzie", "podczas",
+    "swoją", "swoje", "swój", "swoich", "by", "aby", "jako", "tylko", "już",
+    "film", "filmy", "historia", "opowieść", "życie", "świat",
+    # English
+    "the", "and", "of", "to", "in", "a", "is", "for", "on", "with", "as", "by",
+    "at", "from", "an", "into", "about", "after", "their", "his", "her", "who",
+    "that", "this", "it", "be", "are", "was", "were", "movie", "story",
+}
+
+# Bilingual mood/vibe expansion so Polish queries match English TMDB keywords & vice versa
+VIBE_SYNONYMS: dict[str, list[str]] = {
+    "mroczny": ["dark", "noir", "grim", "thriller", "kryminał", "deszczowy", "serial", "killer"],
+    "deszczowy": ["rainy", "noir", "dark", "mroczny", "investigation", "detective"],
+    "kryminał": ["crime", "detective", "investigation", "murder", "śledztwo", "thriller"],
+    "śledztwo": ["investigation", "detective", "crime", "mystery", "tajemnica", "murder"],
+    "kameralny": ["minimalist", "single", "location", "character", "study", "indie", "subtle", "intimate"],
+    "kosmos": ["space", "planet", "black", "hole", "sci", "fi", "astronaut"],
+    "scifi": ["sci", "fi", "science", "fiction", "space", "artificial", "intelligence", "time"],
+    "twist": ["plot", "twist", "mind", "bending", "mystery", "whodunit", "surprise"],
+    "zagadka": ["whodunit", "mystery", "tajemnica", "detective", "twist"],
+    "lekki": ["fun", "witty", "komedia", "comedy", "heartwarming", "rozrywkowy"],
+    "ciepły": ["heartwarming", "kindness", "friendship", "family", "coming", "age"],
+    "wzruszający": ["heartwarming", "grief", "melancholic", "melancholijny", "family", "dramat"],
+    "melancholijny": ["melancholic", "bittersweet", "nostalgia", "subtle", "poetycki", "gorzko"],
+    "europejski": ["french", "danish", "german", "polish", "ireland", "europe", "indie"],
+    "polski": ["polish", "pl", "poland", "lang_pl"],
+    "koreański": ["korean", "ko", "lang_ko", "seoul"],
+    "japoński": ["japanese", "ja", "lang_ja", "tokyo"],
+    "krótki": ["short", "tight", "pacing", "krótki"],
+    "psychologiczny": ["psychological", "mind", "obsession", "paranoia", "manipulation", "thriller"],
+    "wojenny": ["war", "world", "soldier", "trenches", "survival", "historyczny"],
+    "muzyczny": ["music", "jazz", "drummer", "musician", "muzyczny"],
+    "satyra": ["satire", "dark", "comedy", "czarny", "humor", "class"],
+    "spokojny": ["calm", "mindfulness", "contemplative", "kontemplacyjny", "slow", "burn", "solitude"],
+    "powolny": ["slow", "burn", "atmospheric", "klimatyczny", "kontemplacyjny"],
+    "akcja": ["action", "akcja", "chase", "revenge", "survival", "energetic"],
+    "klasyk": ["classic", "cult", "kultowy", "klasyk"],
+}
+
+
+def _normalize_token(tok: str) -> str:
+    t = tok.lower()
+    # Lightweight Polish/English suffix trim for better recall without external libs
+    if len(t) > 6:
+        for suf in ("owych", "owego", "iami", "ości", "enia", "anie", "ing", "tion", "ment"):
+            if t.endswith(suf) and len(t) - len(suf) >= 4:
+                return t[: -len(suf)]
+    return t
+
+
+def _tokenize_text(text: str) -> list[str]:
+    if not text:
+        return []
+    tokens = []
+    for raw in TOKEN_RE.findall(text.lower()):
+        if raw in STOP_WORDS:
+            continue
+        tokens.append(_normalize_token(raw))
+    return tokens
+
+
+def _movie_weighted_terms(movie: dict[str, Any]) -> Counter[str]:
+    """Extract multi-field weighted terms for content similarity & vibe matching."""
+    terms: Counter[str] = Counter()
+
+    def add_phrase(prefix: str, text: str, weight: float, also_raw: bool = True) -> None:
+        clean = (text or "").strip().lower()
+        if not clean:
+            return
+        if prefix:
+            terms[f"{prefix}:{clean}"] += weight
+        if also_raw:
+            for tok in _tokenize_text(clean):
+                terms[tok] += weight * 0.55
+
+    for g in movie.get("genres") or []:
+        add_phrase("genre", g, 3.0)
+
+    director = movie.get("director") or ""
+    if director:
+        for d in director.split(","):
+            add_phrase("dir", d, 2.8, also_raw=True)
+
+    for kw in movie.get("keywords") or []:
+        add_phrase("kw", kw, 2.4)
+
+    for mood in movie.get("moods") or []:
+        add_phrase("mood", mood, 2.4)
+
+    for actor in (movie.get("cast") or [])[:5]:
+        add_phrase("cast", actor, 1.5, also_raw=True)
+
+    lang = (movie.get("original_language") or "").lower()
+    if lang:
+        terms[f"lang:{lang}"] += 1.1
+
+    year = movie.get("release_year")
+    if year:
+        decade = (int(year) // 10) * 10
+        terms[f"decade:{decade}"] += 0.9
+
+    runtime = movie.get("runtime")
+    if runtime:
+        if runtime <= 100:
+            terms["pace:short"] += 0.7
+            terms["krótki"] += 0.7
+        elif runtime >= 150:
+            terms["pace:epic"] += 0.6
+
+    for tok in _tokenize_text(movie.get("overview_pl") or ""):
+        terms[tok] += 1.0
+
+    for tok in _tokenize_text(movie.get("title_pl") or ""):
+        terms[tok] += 1.4
+    for tok in _tokenize_text(movie.get("original_title") or ""):
+        terms[tok] += 1.2
+
+    return terms
+
+
+class CatalogEngine:
+    """In-memory vectorized index over the active Polish VOD catalog."""
+
+    def __init__(self, movies: list[dict[str, Any]]) -> None:
+        self.movies = movies
+        self.id_to_idx: dict[int, int] = {m["tmdb_id"]: i for i, m in enumerate(movies)}
+        self.vocab: dict[str, int] = {}
+        self.idf: np.ndarray = np.zeros(0, dtype=np.float32)
+        self.matrix: np.ndarray = np.zeros((0, 0), dtype=np.float32)
+        self._build_index()
+
+    def _build_index(self) -> None:
+        n = len(self.movies)
+        if n == 0:
+            return
+
+        doc_terms = [_movie_weighted_terms(m) for m in self.movies]
+        df: Counter[str] = Counter()
+        for terms in doc_terms:
+            for term in terms.keys():
+                df[term] += 1
+
+        max_vocab = 2048
+        min_df = 2 if n > 200 else 1
+
+        # Prioritize structured cinema metadata (genres, directors, keywords, moods, languages, decades)
+        scored_terms: list[tuple[int, int, str]] = []
+        for term, freq in df.items():
+            is_structured = term.startswith(("genre:", "dir:", "kw:", "mood:", "lang:", "decade:", "pace:"))
+            if n > 20 and freq > n * 0.85 and not is_structured:
+                continue
+            if freq < min_df and not term.startswith(("genre:", "lang:", "decade:")):
+                continue
+            priority = 2 if term.startswith(("genre:", "mood:", "lang:", "decade:", "pace:")) else (1 if is_structured else 0)
+            scored_terms.append((priority, freq, term))
+
+        scored_terms.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        vocab: dict[str, int] = {term: i for i, (_, _, term) in enumerate(scored_terms[:max_vocab])}
+
+        v = len(vocab)
+        if v == 0:
+            return
+
+        idf = np.zeros(v, dtype=np.float32)
+        for term, col in vocab.items():
+            idf[col] = math.log((1.0 + n) / (1.0 + df[term])) + 1.0
+
+        mat = np.zeros((n, v), dtype=np.float32)
+        for row_idx, terms in enumerate(doc_terms):
+            for term, weight in terms.items():
+                col = vocab.get(term)
+                if col is not None:
+                    mat[row_idx, col] = math.log1p(weight) * idf[col]
+
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        mat = mat / norms
+
+        self.vocab = vocab
+        self.idf = idf
+        self.matrix = mat
+
+    def _vectorize_query(self, query: str) -> np.ndarray | None:
+        if not query or not self.vocab:
+            return None
+
+        raw_tokens = TOKEN_RE.findall(query.lower())
+        expanded: list[str] = []
+        for raw in raw_tokens:
+            if raw in STOP_WORDS:
+                continue
+            expanded.append(_normalize_token(raw))
+            if raw in VIBE_SYNONYMS:
+                for syn in VIBE_SYNONYMS[raw]:
+                    expanded.append(_normalize_token(syn))
+            # Check prefix matches in VIBE_SYNONYMS for Polish inflections (e.g. "mrocznego" -> "mroczny")
+            for key, syns in VIBE_SYNONYMS.items():
+                if len(raw) >= 5 and len(key) >= 5 and raw[:5] == key[:5]:
+                    for syn in syns:
+                        expanded.append(_normalize_token(syn))
+
+        vec = np.zeros(len(self.vocab), dtype=np.float32)
+        q_lower = query.lower().strip()
+
+        # Direct phrase bonus for genres/directors/moods/keywords
+        for prefix in ("genre", "dir", "kw", "mood"):
+            col = self.vocab.get(f"{prefix}:{q_lower}")
+            if col is not None:
+                vec[col] += 3.0 * self.idf[col]
+
+        for tok in expanded:
+            col = self.vocab.get(tok)
+            if col is not None:
+                vec[col] += 1.0 * self.idf[col]
+            for prefix in ("genre", "mood", "kw"):
+                pcol = self.vocab.get(f"{prefix}:{tok}")
+                if pcol is not None:
+                    vec[pcol] += 1.6 * self.idf[pcol]
+
+        norm = float(np.linalg.norm(vec))
+        if norm == 0.0:
+            return None
+        return vec / norm
+
+    def _shared_traits(self, a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+        traits: list[str] = []
+        if a.get("director") and a.get("director") == b.get("director"):
+            traits.append(f"reż. {a['director']}")
+        shared_genres = [g for g in (a.get("genres") or []) if g in (b.get("genres") or [])]
+        traits.extend(shared_genres[:2])
+        shared_moods = [m for m in (a.get("moods") or []) if m in (b.get("moods") or [])]
+        if shared_moods:
+            traits.append(shared_moods[0])
+        elif a.get("keywords") and b.get("keywords"):
+            shared_kw = [k for k in a["keywords"] if k in b["keywords"]]
+            if shared_kw:
+                traits.append(shared_kw[0])
+        return traits[:3]
+
+    def _attach_links(self, movie: dict[str, Any]) -> dict[str, Any]:
+        enriched = dict(movie)
+        query = (movie.get("title_pl") or movie.get("original_title") or "").replace(" ", "%20")
+        offers = movie.get("offers") or [
+            {"provider": slug, "monetization": "flatrate"}
+            for slug in (movie.get("providers") or [])
+        ]
+        # Collapse rent+buy on same provider if flatrate is absent, keeping flatrate > rent > buy clarity
+        seen_keys: set[tuple[str, str]] = set()
+        links = []
+        for offer in offers:
+            slug = offer["provider"]
+            mon = offer["monetization"]
+            if (slug, mon) in seen_keys:
+                continue
+            seen_keys.add((slug, mon))
+            spec = PROVIDER_BY_SLUG.get(slug)
+            if spec:
+                links.append(
+                    {
+                        "slug": spec.slug,
+                        "label": spec.label,
+                        "short_label": spec.short_label,
+                        "monetization": mon,
+                        "monetization_label": MONETIZATION_LABELS.get(mon, mon),
+                        "url": spec.search_url_template.format(query=query),
+                    }
+                )
+        enriched["provider_links"] = links
+        enriched["tmdb_url"] = f"https://www.themoviedb.org/movie/{movie['tmdb_id']}?language=pl-PL"
+        if movie.get("imdb_id"):
+            enriched["imdb_url"] = f"https://www.imdb.com/title/{movie['imdb_id']}/"
+        else:
+            enriched["imdb_url"] = None
+        return enriched
+
+    def _passes_filters(
+        self,
+        movie: dict[str, Any],
+        providers: set[str] | None = None,
+        monetizations: set[str] | None = None,
+        genre: str | None = None,
+        min_rating: float | None = None,
+        max_runtime: int | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        include_interacted: bool = False,
+    ) -> bool:
+        if not include_interacted and movie.get("interaction") in ("loved", "watched_ok", "disliked", "hidden"):
+            return False
+        if providers or monetizations:
+            offers = movie.get("offers") or [
+                {"provider": p, "monetization": "flatrate"}
+                for p in (movie.get("providers") or [])
+            ]
+            matched_offer = any(
+                (not providers or o["provider"] in providers)
+                and (not monetizations or o["monetization"] in monetizations)
+                for o in offers
+            )
+            if not matched_offer:
+                return False
+        if genre:
+            if genre.lower() not in [g.lower() for g in (movie.get("genres") or [])]:
+                return False
+        if min_rating is not None and movie.get("primary_rating", 0.0) < min_rating:
+            return False
+        if max_runtime is not None:
+            rt = movie.get("runtime")
+            if rt is None or rt > max_runtime:
+                return False
+        year = movie.get("release_year")
+        if year_from is not None and (year is None or year < year_from):
+            return False
+        if year_to is not None and (year is None or year > year_to):
+            return False
+        return True
+
+    def discover(
+        self,
+        preset: str = "top_unwatched",
+        providers: list[str] | None = None,
+        monetizations: list[str] | None = None,
+        genre: str | None = None,
+        min_rating: float | None = None,
+        max_runtime: int | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        query: str | None = None,
+        include_interacted: bool = False,
+        limit: int = 40,
+    ) -> dict[str, Any]:
+        """Run Discovery or Vibe Search over the catalog."""
+        if preset == "for_you" and not (query and query.strip()):
+            return self.recommend_for_user(
+                providers=providers,
+                monetizations=monetizations,
+                genre=genre,
+                min_rating=min_rating,
+                max_runtime=max_runtime,
+                year_from=year_from,
+                year_to=year_to,
+                limit=limit,
+            )
+
+        prov_set = set(providers) if providers else None
+        mon_set = set(monetizations) if monetizations else None
+        effective_max_runtime = max_runtime
+        if preset == "short_tonight" and effective_max_runtime is None:
+            effective_max_runtime = 105
+
+        candidates: list[tuple[int, dict[str, Any]]] = []
+        for idx, m in enumerate(self.movies):
+            if not self._passes_filters(
+                m,
+                providers=prov_set,
+                monetizations=mon_set,
+                genre=genre,
+                min_rating=min_rating,
+                max_runtime=effective_max_runtime,
+                year_from=year_from,
+                year_to=year_to,
+                include_interacted=include_interacted,
+            ):
+                continue
+            if preset == "hidden_gems":
+                rating = m.get("primary_rating", 0.0)
+                votes = m.get("primary_votes", 0)
+                genres_l = {g.lower() for g in (m.get("genres") or [])}
+                if not genre and ("dokumentalny" in genres_l and "muzyczny" in genres_l):
+                    continue
+                if m.get("rating_source") == "IMDb":
+                    if rating < 7.2 or votes < 3000 or votes > 300000:
+                        continue
+                else:
+                    if rating < 7.4 or votes < 400 or votes > 5000:
+                        continue
+            candidates.append((idx, m))
+
+        q_clean = (query or "").strip()
+        if q_clean:
+            q_vec = self._vectorize_query(q_clean)
+            q_lower = q_clean.lower()
+            all_sims = (self.matrix @ q_vec) if (q_vec is not None and self.matrix.shape[0] > 0) else None
+            words = [w for w in TOKEN_RE.findall(q_lower) if w not in STOP_WORDS]
+            scored: list[tuple[float, dict[str, Any]]] = []
+            for idx, m in candidates:
+                sem = float(all_sims[idx]) if all_sims is not None else 0.0
+                lex = 0.0
+                title_hay = f"{m['title_pl']} {m['original_title']} {m['director']} {' '.join(m['cast'])}".lower()
+                meta_hay = f"{m['overview_pl']} {' '.join(m['genres'])} {' '.join(m['keywords'])} {' '.join(m['moods'])}".lower()
+                if q_lower in title_hay:
+                    lex += 0.95
+                elif q_lower in meta_hay:
+                    lex += 0.45
+                elif words:
+                    hits = sum(1 for w in words if w in title_hay or w in meta_hay)
+                    lex += 0.35 * (hits / len(words))
+
+                relevance = 0.65 * sem + 0.35 * lex
+                if relevance > 0.08:
+                    item = self._attach_links(m)
+                    quality_norm = max(0.0, min(1.0, (m["bayesian_score"] - 5.5) / 3.5))
+                    # Exact title matches always rank first; mood/vibe queries balance relevance + quality
+                    rank_score = (
+                        (1.2 + relevance)
+                        if q_lower in title_hay
+                        else (0.64 * relevance + 0.36 * quality_norm)
+                    )
+                    item["match_score"] = round(min(99.0, relevance * 140.0), 0)
+                    item["reasons"] = [f"Pasuje do klimatu: „{q_clean}”"]
+                    scored.append((rank_score, item))
+
+            scored.sort(key=lambda x: x[0], reverse=True)
+            return {
+                "preset": "vibe_search",
+                "total": len(scored),
+                "items": [item for _, item in scored[:limit]],
+            }
+
+        ranked: list[tuple[float, dict[str, Any]]] = []
+        for _, m in candidates:
+            item = self._attach_links(m)
+            if preset == "hidden_gems":
+                votes = max(m.get("primary_votes", 1000), 1000)
+                imdb_bonus = 0.45 if m.get("rating_source") == "IMDb" else 0.0
+                obscurity_bonus = max(0.0, 1.0 - (math.log10(votes) - 3.6) / 2.2)
+                score = m["bayesian_score"] * 0.85 + obscurity_bonus * 1.15 + imdb_bonus
+                item["reasons"] = [
+                    f"Ukryta perełka: {m['primary_rating']} {m['rating_source']} ({m['primary_votes']:,} głosów)".replace(",", " ")
+                ]
+            elif preset == "short_tonight":
+                score = m["bayesian_score"]
+                item["reasons"] = [f"Zwarty seans: {m['runtime']} min"]
+            elif preset == "new_arrivals":
+                year_bonus = (m.get("release_year") or 2000) * 0.02
+                score = year_bonus + m["bayesian_score"] * 0.25
+                item["reasons"] = [f"Nowość z {m.get('release_year') or 'ostatnich lat'}"]
+            else:
+                score = m["bayesian_score"]
+                item["reasons"] = []
+            ranked.append((score, item))
+
+        ranked.sort(key=lambda x: x[0], reverse=True)
+        return {
+            "preset": preset,
+            "total": len(ranked),
+            "items": [item for _, item in ranked[:limit]],
+        }
+
+    def recommend_for_user(
+        self,
+        providers: list[str] | None = None,
+        monetizations: list[str] | None = None,
+        genre: str | None = None,
+        min_rating: float | None = None,
+        max_runtime: int | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        limit: int = 30,
+    ) -> dict[str, Any]:
+        """Explainable multi-anchor recommender with negative penalties & MMR diversity."""
+        prov_set = set(providers) if providers else None
+        mon_set = set(monetizations) if monetizations else None
+
+        pos_anchors: list[tuple[int, float, dict[str, Any]]] = []
+        neg_anchors: list[tuple[int, float]] = []
+
+        weights = {
+            "loved": 1.0,
+            "watchlist": 0.45,
+            "watched_ok": 0.28,
+            "disliked": -0.80,
+            "hidden": -0.30,
+        }
+
+        for idx, m in enumerate(self.movies):
+            st = m.get("interaction")
+            if not st:
+                continue
+            w = weights.get(st, 0.0)
+            if w > 0:
+                pos_anchors.append((idx, w, m))
+            elif w < 0:
+                neg_anchors.append((idx, abs(w)))
+
+        candidate_indices: list[int] = []
+        for idx, m in enumerate(self.movies):
+            if m.get("interaction") is not None:
+                continue
+            if self._passes_filters(
+                m,
+                providers=prov_set,
+                monetizations=mon_set,
+                genre=genre,
+                min_rating=min_rating,
+                max_runtime=max_runtime,
+                year_from=year_from,
+                year_to=year_to,
+                include_interacted=False,
+            ):
+                candidate_indices.append(idx)
+
+        if not candidate_indices:
+            return {"preset": "for_you", "calibrated": len(pos_anchors) > 0, "total": 0, "items": []}
+
+        # Cold start before first rating: diverse high-quality unwatched selection
+        if not pos_anchors:
+            scored_cold = sorted(
+                candidate_indices,
+                key=lambda i: self.movies[i]["bayesian_score"],
+                reverse=True,
+            )
+            pool = scored_cold[: min(len(scored_cold), max(limit * 4, 120))]
+            chosen = self._mmr_diversify(
+                pool,
+                base_scores={i: self.movies[i]["bayesian_score"] / 10.0 for i in pool},
+                limit=limit,
+                lam=0.72,
+            )
+            items = []
+            for idx in chosen:
+                item = self._attach_links(self.movies[idx])
+                item["match_score"] = None
+                item["reasons"] = []
+                items.append(item)
+            return {
+                "preset": "for_you",
+                "calibrated": False,
+                "anchors_count": 0,
+                "total": len(candidate_indices),
+                "items": items,
+            }
+
+        # Multi-anchor similarity (cluster-preserving: top-2 positive anchors drive each candidate)
+        pos_idx = [p[0] for p in pos_anchors]
+        pos_w = np.array([p[1] for p in pos_anchors], dtype=np.float32)
+        cand_mat = self.matrix[candidate_indices]
+        pos_mat = self.matrix[pos_idx]
+        sim_pos = cand_mat @ pos_mat.T  # shape: (C, P)
+
+        neg_penalty = np.zeros(len(candidate_indices), dtype=np.float32)
+        if neg_anchors:
+            neg_idx = [n[0] for n in neg_anchors]
+            neg_w = np.array([n[1] for n in neg_anchors], dtype=np.float32)
+            sim_neg = cand_mat @ self.matrix[neg_idx].T
+            weighted_neg = sim_neg * neg_w[None, :]
+            neg_penalty = np.max(weighted_neg, axis=1)
+
+        base_scores: dict[int, float] = {}
+        explanations: dict[int, tuple[float, list[str]]] = {}
+
+        for row_pos, idx in enumerate(candidate_indices):
+            m = self.movies[idx]
+            weighted_sims = sim_pos[row_pos] * pos_w
+            order = np.argsort(weighted_sims)[::-1]
+            top_k = order[: min(2, len(order))]
+
+            # Soft-max emphasis on the closest liked movie(s) so multi-genre tastes stay sharp
+            if len(top_k) == 1:
+                taste_raw = float(weighted_sims[top_k[0]])
+            else:
+                taste_raw = 0.70 * float(weighted_sims[top_k[0]]) + 0.30 * float(weighted_sims[top_k[1]])
+
+            taste_net = taste_raw - 0.55 * float(neg_penalty[row_pos])
+            quality_norm = max(0.0, min(1.0, (m["bayesian_score"] - 5.5) / 3.5))
+            final_score = 0.68 * taste_net + 0.32 * quality_norm
+            base_scores[idx] = final_score
+
+            # Human-readable Polish explanation
+            top_titles: list[str] = []
+            traits: list[str] = []
+            for k in top_k:
+                if float(sim_pos[row_pos, k]) > 0.08:
+                    anchor_movie = pos_anchors[int(k)][2]
+                    top_titles.append(anchor_movie["title_pl"])
+                    if not traits:
+                        traits = self._shared_traits(anchor_movie, m)
+
+            reasons: list[str] = []
+            if top_titles:
+                reasons.append(f"Bo polubiłeś: {', '.join(top_titles)}")
+            if traits:
+                reasons.append(f"Wspólny klimat: {', '.join(traits)}")
+            if not reasons:
+                reasons.append("Mocna ocena na Twoich platformach")
+
+            match_pct = int(max(45, min(98, round(52 + taste_net * 95 + quality_norm * 14))))
+            explanations[idx] = (match_pct, reasons)
+
+        pre_sorted = sorted(candidate_indices, key=lambda i: base_scores[i], reverse=True)
+        chosen = self._mmr_diversify(pre_sorted[: min(len(pre_sorted), limit * 3)], base_scores, limit=limit, lam=0.80)
+
+        items = []
+        for idx in chosen:
+            item = self._attach_links(self.movies[idx])
+            match_pct, reasons = explanations[idx]
+            item["match_score"] = match_pct
+            item["reasons"] = reasons
+            items.append(item)
+
+        return {
+            "preset": "for_you",
+            "calibrated": True,
+            "anchors_count": len(pos_anchors),
+            "total": len(candidate_indices),
+            "items": items,
+        }
+
+    def _mmr_diversify(
+        self,
+        ranked_indices: list[int],
+        base_scores: dict[int, float],
+        limit: int,
+        lam: float = 0.80,
+    ) -> list[int]:
+        """Maximal Marginal Relevance to avoid clustering 4 identical movies together."""
+        if len(ranked_indices) <= 1 or self.matrix.shape[0] == 0:
+            return ranked_indices[:limit]
+
+        selected: list[int] = [ranked_indices[0]]
+        remaining = list(ranked_indices[1:])
+
+        while remaining and len(selected) < limit:
+            sel_mat = self.matrix[selected]
+            best_idx = remaining[0]
+            best_mmr = -1e9
+            for cand in remaining:
+                redundancy = float(np.max(sel_mat @ self.matrix[cand]))
+                mmr_score = lam * base_scores[cand] - (1.0 - lam) * redundancy
+                if mmr_score > best_mmr:
+                    best_mmr = mmr_score
+                    best_idx = cand
+            selected.append(best_idx)
+            remaining.remove(best_idx)
+
+        return selected
+
+    def similar_movies(self, tmdb_id: int, limit: int = 8) -> list[dict[str, Any]]:
+        """Find unwatched active movies on the user's platforms most similar to tmdb_id."""
+        idx = self.id_to_idx.get(tmdb_id)
+        if idx is None or self.matrix.shape[0] == 0:
+            return []
+
+        anchor = self.movies[idx]
+        sims = self.matrix @ self.matrix[idx]
+        scored: list[tuple[float, int]] = []
+        for other_idx, sim in enumerate(sims):
+            if other_idx == idx:
+                continue
+            other = self.movies[other_idx]
+            if other.get("interaction") in ("loved", "watched_ok", "disliked", "hidden"):
+                continue
+            combined = 0.78 * float(sim) + 0.22 * ((other["bayesian_score"] - 5.5) / 3.5)
+            scored.append((combined, other_idx))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        out = []
+        for _, other_idx in scored[:limit]:
+            m = self.movies[other_idx]
+            item = self._attach_links(m)
+            traits = self._shared_traits(anchor, m)
+            item["reasons"] = [f"Wspólne: {', '.join(traits)}"] if traits else []
+            out.append(item)
+        return out
+
+    def triage_queue(
+        self,
+        providers: list[str] | None = None,
+        monetizations: list[str] | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Return highest-visibility unwatched films for fast 2-minute calibration."""
+        prov_set = set(providers) if providers else None
+        mon_set = set(monetizations) if monetizations else None
+        candidates = [
+            m
+            for m in self.movies
+            if m.get("interaction") is None
+            and self._passes_filters(
+                m, providers=prov_set, monetizations=mon_set, include_interacted=False
+            )
+        ]
+        # Prioritize widely-seen movies first (highest votes + popularity) so user clears watched hits quickly
+        candidates.sort(
+            key=lambda m: (
+                math.log1p(m.get("primary_votes", 0)) * 0.65
+                + math.log1p(m.get("popularity", 0.0)) * 0.35
+            ),
+            reverse=True,
+        )
+        return [self._attach_links(m) for m in candidates[:limit]]
