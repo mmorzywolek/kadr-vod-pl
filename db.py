@@ -1,4 +1,4 @@
-"""SQLite persistence layer for VOD Radar PL (supports subscription, rent, and buy offers)."""
+"""SQLite persistence layer for Kadr VOD (multi-user accounts, offers, and TMDB rec graph)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,16 @@ DEFAULT_DB_PATH = Path(os.environ.get("VOD_RADAR_DB", Path(__file__).parent / "c
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT DEFAULT '',
+    password_hash TEXT DEFAULT '',
+    google_sub TEXT UNIQUE,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS movies (
     tmdb_id INTEGER PRIMARY KEY,
@@ -60,9 +70,42 @@ CREATE INDEX IF NOT EXISTS idx_availability_provider_active
     ON availability(provider, monetization, is_active);
 
 CREATE TABLE IF NOT EXISTS interactions (
-    tmdb_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    tmdb_id INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('loved', 'watched_ok', 'disliked', 'hidden', 'watchlist')),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, tmdb_id),
+    FOREIGN KEY (tmdb_id) REFERENCES movies(tmdb_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_interactions_user_status
+    ON interactions(user_id, status);
+
+CREATE TABLE IF NOT EXISTS movie_recs (
+    source_id INTEGER NOT NULL,
+    target_id INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    PRIMARY KEY (source_id, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS rec_sources (
+    tmdb_id INTEGER PRIMARY KEY,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS movie_deeplinks (
+    tmdb_id INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    monetization TEXT NOT NULL,
+    web_url TEXT DEFAULT '',
+    tv_deeplink TEXT DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (tmdb_id, provider, monetization)
+);
+
+CREATE TABLE IF NOT EXISTS deeplink_fetched (
+    tmdb_id INTEGER PRIMARY KEY,
+    fetched_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sync_meta (
@@ -96,8 +139,39 @@ def get_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _migrate_interactions_if_needed(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy single-user interactions(tmdb_id) to multi-user interactions(user_id, tmdb_id)."""
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(interactions)").fetchall()]
+    if not cols or "user_id" in cols:
+        return
+    conn.executescript(
+        """
+        CREATE TABLE interactions_new (
+            user_id INTEGER NOT NULL,
+            tmdb_id INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('loved', 'watched_ok', 'disliked', 'hidden', 'watchlist')),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, tmdb_id),
+            FOREIGN KEY (tmdb_id) REFERENCES movies(tmdb_id) ON DELETE CASCADE
+        );
+        INSERT INTO interactions_new (user_id, tmdb_id, status, updated_at)
+        SELECT 1, tmdb_id, status, updated_at FROM interactions;
+        DROP TABLE interactions;
+        ALTER TABLE interactions_new RENAME TO interactions;
+        CREATE INDEX IF NOT EXISTS idx_interactions_user_status
+            ON interactions(user_id, status);
+        """
+    )
+
+
 def init_db(db_path: Path | None = None) -> None:
     with get_conn(db_path) as conn:
+        # Check legacy interactions table BEFORE executescript tries to create an index on user_id
+        tbl = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='interactions'"
+        ).fetchone()
+        if tbl:
+            _migrate_interactions_if_needed(conn)
         conn.executescript(SCHEMA_SQL)
 
 
@@ -120,6 +194,178 @@ def get_meta(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:
     except (ValueError, TypeError):
         return raw
 
+
+# --- Users ---
+
+def _row_to_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    return {
+        "id": int(row["id"]),
+        "email": row["email"],
+        "name": row["name"] or "",
+        "password_hash": row["password_hash"] or "",
+        "google_sub": row["google_sub"],
+        "is_admin": bool(row["is_admin"]),
+        "created_at": row["created_at"],
+    }
+
+
+def count_users(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+    return int(row["cnt"]) if row else 0
+
+
+def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return _row_to_user(row)
+
+
+def get_user_by_email(conn: sqlite3.Connection, email: str) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),)).fetchone()
+    return _row_to_user(row)
+
+
+def get_user_by_google_sub(conn: sqlite3.Connection, google_sub: str) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM users WHERE google_sub = ?", (google_sub,)).fetchone()
+    return _row_to_user(row)
+
+
+def create_user(
+    conn: sqlite3.Connection,
+    email: str,
+    password_hash: str = "",
+    name: str = "",
+    google_sub: str | None = None,
+) -> dict[str, Any]:
+    clean_email = email.strip().lower()
+    is_admin = 1 if count_users(conn) == 0 else 0
+    now = utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO users (email, name, password_hash, google_sub, is_admin, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (clean_email, (name or "").strip(), password_hash, google_sub, is_admin, now),
+    )
+    user = get_user_by_id(conn, int(cur.lastrowid))
+    assert user is not None
+    return user
+
+
+def link_google_sub(
+    conn: sqlite3.Connection, user_id: int, google_sub: str, name: str = ""
+) -> dict[str, Any] | None:
+    conn.execute(
+        """
+        UPDATE users
+        SET google_sub = ?,
+            name = CASE WHEN name = '' AND ? != '' THEN ? ELSE name END
+        WHERE id = ?
+        """,
+        (google_sub, name.strip(), name.strip(), user_id),
+    )
+    return get_user_by_id(conn, user_id)
+
+
+# --- Recommendations graph ---
+
+def store_recs(
+    conn: sqlite3.Connection,
+    source_id: int,
+    results: list[dict[str, Any]],
+    fetched_at: str,
+) -> int:
+    """Replace the TMDB "viewers also liked" edges for one source movie."""
+    conn.execute("DELETE FROM movie_recs WHERE source_id = ?", (source_id,))
+    count = 0
+    for rank, item in enumerate(results[:20]):
+        target = item.get("id")
+        if not target or int(target) == int(source_id):
+            continue
+        conn.execute(
+            "INSERT OR IGNORE INTO movie_recs(source_id, target_id, rank) VALUES (?, ?, ?)",
+            (int(source_id), int(target), rank),
+        )
+        count += 1
+    conn.execute(
+        "INSERT INTO rec_sources(tmdb_id, fetched_at) VALUES (?, ?) "
+        "ON CONFLICT(tmdb_id) DO UPDATE SET fetched_at = excluded.fetched_at",
+        (int(source_id), fetched_at),
+    )
+    return count
+
+
+def load_rec_edges(conn: sqlite3.Connection) -> dict[int, list[tuple[int, int]]]:
+    edges: dict[int, list[tuple[int, int]]] = {}
+    for r in conn.execute("SELECT source_id, target_id, rank FROM movie_recs").fetchall():
+        edges.setdefault(int(r["source_id"]), []).append((int(r["target_id"]), int(r["rank"])))
+    return edges
+
+
+def missing_rec_sources(conn: sqlite3.Connection, tmdb_ids: list[int]) -> list[int]:
+    if not tmdb_ids:
+        return []
+    fetched = {
+        int(r["tmdb_id"])
+        for r in conn.execute("SELECT tmdb_id FROM rec_sources").fetchall()
+    }
+    return [tid for tid in tmdb_ids if tid not in fetched]
+
+
+# --- Direct VOD deep links cache ---
+
+def load_movie_deeplinks(
+    conn: sqlite3.Connection, tmdb_id: int
+) -> tuple[dict[tuple[str, str], dict[str, str]], str | None]:
+    meta = conn.execute(
+        "SELECT fetched_at FROM deeplink_fetched WHERE tmdb_id = ?", (tmdb_id,)
+    ).fetchone()
+    fetched_at = meta["fetched_at"] if meta else None
+    rows = conn.execute(
+        "SELECT provider, monetization, web_url, tv_deeplink FROM movie_deeplinks WHERE tmdb_id = ?",
+        (tmdb_id,),
+    ).fetchall()
+    links = {
+        (r["provider"], r["monetization"]): {
+            "web_url": r["web_url"] or "",
+            "tv_deeplink": r["tv_deeplink"] or "",
+        }
+        for r in rows
+    }
+    return links, fetched_at
+
+
+def store_movie_deeplinks(
+    conn: sqlite3.Connection,
+    tmdb_id: int,
+    links: dict[tuple[str, str], dict[str, str]],
+    fetched_at: str,
+) -> None:
+    conn.execute("DELETE FROM movie_deeplinks WHERE tmdb_id = ?", (tmdb_id,))
+    for (provider, monetization), urls in links.items():
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO movie_deeplinks(tmdb_id, provider, monetization, web_url, tv_deeplink, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(tmdb_id),
+                provider,
+                monetization,
+                urls.get("web_url") or "",
+                urls.get("tv_deeplink") or "",
+                fetched_at,
+            ),
+        )
+    conn.execute(
+        "INSERT INTO deeplink_fetched(tmdb_id, fetched_at) VALUES (?, ?) "
+        "ON CONFLICT(tmdb_id) DO UPDATE SET fetched_at = excluded.fetched_at",
+        (int(tmdb_id), fetched_at),
+    )
+
+
+# --- Catalog & Interactions ---
 
 def _offer_sort_key(offer: dict[str, str]) -> tuple[int, str]:
     order = {"flatrate": 0, "free": 1, "rent": 2, "buy": 3}
@@ -192,7 +438,7 @@ def row_to_movie_dict(
 
 
 def load_active_catalog(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Return all currently available movies in PL with their offers (flatrate/rent/buy) & user interaction."""
+    """Return all currently available movies in PL (shared across users) plus any off-VOD anchor movies."""
     avail_rows = conn.execute(
         "SELECT tmdb_id, provider, monetization, first_seen_at "
         "FROM availability WHERE is_active = 1"
@@ -208,41 +454,51 @@ def load_active_catalog(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         if existing is None or r["first_seen_at"] > existing:
             first_seen_by_movie[tid] = r["first_seen_at"]
 
-    if not offers_by_movie:
+    anchor_ids = {
+        int(r["tmdb_id"])
+        for r in conn.execute("SELECT DISTINCT tmdb_id FROM interactions").fetchall()
+    }
+    needed_ids = set(offers_by_movie.keys()) | anchor_ids
+    if not needed_ids:
         return []
-
-    inter_rows = conn.execute("SELECT tmdb_id, status, updated_at FROM interactions").fetchall()
-    interactions = {int(r["tmdb_id"]): r["status"] for r in inter_rows}
 
     movie_rows = conn.execute(
         "SELECT * FROM movies WHERE tmdb_id IN ({})".format(
-            ",".join(str(tid) for tid in offers_by_movie.keys())
+            ",".join(str(tid) for tid in needed_ids)
         )
     ).fetchall()
 
     catalog: list[dict[str, Any]] = []
     for row in movie_rows:
         tid = int(row["tmdb_id"])
-        movie = row_to_movie_dict(
-            row,
-            offers=offers_by_movie.get(tid, []),
-            interaction=interactions.get(tid),
-        )
+        offers = offers_by_movie.get(tid, [])
+        movie = row_to_movie_dict(row, offers=offers, interaction=None)
         movie["first_seen_at"] = first_seen_by_movie.get(tid, row["updated_at"])
+        if not offers:
+            movie["_anchor_only"] = True
         catalog.append(movie)
 
     return catalog
 
 
-def load_interacted_movies(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Return all movies the user has interacted with (even if currently off-VOD)."""
+def load_user_interactions(conn: sqlite3.Connection, user_id: int) -> dict[int, str]:
+    rows = conn.execute(
+        "SELECT tmdb_id, status FROM interactions WHERE user_id = ?", (user_id,)
+    ).fetchall()
+    return {int(r["tmdb_id"]): r["status"] for r in rows}
+
+
+def load_interacted_movies(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    """Return all movies this user has interacted with (even if currently off-VOD)."""
     rows = conn.execute(
         """
         SELECT m.*, i.status AS interaction_status, i.updated_at AS interaction_updated_at
         FROM interactions i
         JOIN movies m ON m.tmdb_id = i.tmdb_id
+        WHERE i.user_id = ?
         ORDER BY i.updated_at DESC
-        """
+        """,
+        (user_id,),
     ).fetchall()
 
     avail_rows = conn.execute(

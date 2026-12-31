@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from providers import MONETIZATION_LABELS, PROVIDER_BY_SLUG
+from providers import MONETIZATION_LABELS, PL_PROVIDERS, PROVIDER_BY_SLUG
 
 TOKEN_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9]{2,}")
 
@@ -138,16 +138,146 @@ def _movie_weighted_terms(movie: dict[str, Any]) -> Counter[str]:
     return terms
 
 
+MIN_LOVED = 3
+
+# Meta labels that describe availability or fame, not taste
+NON_TASTE_MOODS = {"ukryta perełka", "nowość", "krótki", "klasyk", "kultowy"}
+
+TASTE_QUOTAS = {"genre": 64, "mood": 256, "dir": 600, "kw": 800, "cast": 200}
+
+
+def _movie_taste_terms(movie: dict[str, Any]) -> Counter[str]:
+    """Structured taste features only: no language, decade or plot words."""
+    terms: Counter[str] = Counter()
+    for g in movie.get("genres") or []:
+        g = g.strip().lower()
+        if g:
+            terms[f"genre:{g}"] += 1.0
+    for d in (movie.get("director") or "").split(","):
+        d = d.strip().lower()
+        if d:
+            terms[f"dir:{d}"] += 3.0
+    for kw in movie.get("keywords") or []:
+        k = kw.strip().lower()
+        if k:
+            terms[f"kw:{k}"] += 2.0
+    for mood in movie.get("moods") or []:
+        md = mood.strip().lower()
+        if md and md not in NON_TASTE_MOODS:
+            terms[f"mood:{md}"] += 2.0
+    for actor in (movie.get("cast") or [])[:5]:
+        a = actor.strip().lower()
+        if a:
+            terms[f"cast:{a}"] += 1.2
+    return terms
+
+
+def _graph_weight(rank: int) -> float:
+    return max(0.05, 1.0 - rank / 25.0)
+
+
 class CatalogEngine:
     """In-memory vectorized index over the active Polish VOD catalog."""
 
-    def __init__(self, movies: list[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        movies: list[dict[str, Any]],
+        rec_edges: dict[int, list[tuple[int, int]]] | None = None,
+    ) -> None:
         self.movies = movies
         self.id_to_idx: dict[int, int] = {m["tmdb_id"]: i for i, m in enumerate(movies)}
+        self.rec_edges = rec_edges or {}
         self.vocab: dict[str, int] = {}
         self.idf: np.ndarray = np.zeros(0, dtype=np.float32)
         self.matrix: np.ndarray = np.zeros((0, 0), dtype=np.float32)
+        self.taste_matrix: np.ndarray = np.zeros((len(movies), 1), dtype=np.float32)
+        self.order_by_rating: list[int] = []
+        self.order_by_new: list[int] = []
+        self.order_by_triage: list[int] = []
+        self.quality_vec: np.ndarray = np.zeros(len(movies), dtype=np.float32)
+        self.catalog_stats: dict[str, Any] = {}
+        self._build_fast_indexes()
         self._build_index()
+        self._build_taste_index()
+
+    def _build_fast_indexes(self) -> None:
+        genres_count: dict[str, int] = {}
+        providers_count: dict[str, int] = {p.slug: 0 for p in PL_PROVIDERS}
+        monetization_count: dict[str, int] = {"flatrate": 0, "free": 0, "rent": 0, "buy": 0}
+        active_indices: list[int] = []
+        qual = np.zeros(len(self.movies), dtype=np.float32)
+
+        for idx, m in enumerate(self.movies):
+            qual[idx] = max(0.0, min(1.0, (m["bayesian_score"] - 5.5) / 3.5))
+            if m.get("_anchor_only"):
+                continue
+            active_indices.append(idx)
+            for g in m.get("genres") or []:
+                genres_count[g] = genres_count.get(g, 0) + 1
+            for p in m.get("providers") or []:
+                if p in providers_count:
+                    providers_count[p] += 1
+            for mon in m.get("monetizations") or []:
+                if mon in monetization_count:
+                    monetization_count[mon] += 1
+
+        self.quality_vec = qual
+        self.order_by_rating = sorted(
+            active_indices,
+            key=lambda i: self.movies[i]["bayesian_score"],
+            reverse=True,
+        )
+        self.order_by_new = sorted(
+            active_indices,
+            key=lambda i: (self.movies[i].get("release_year") or 2000) * 0.02
+            + self.movies[i]["bayesian_score"] * 0.25,
+            reverse=True,
+        )
+        self.order_by_triage = sorted(
+            active_indices,
+            key=lambda i: math.log1p(self.movies[i].get("primary_votes", 0)) * 0.65
+            + math.log1p(self.movies[i].get("popularity", 0.0)) * 0.35,
+            reverse=True,
+        )
+        self.catalog_stats = {
+            "total_active": len(active_indices),
+            "genres": sorted(genres_count.keys(), key=lambda g: (-genres_count[g], g)),
+            "providers_count": providers_count,
+            "monetization_count": monetization_count,
+        }
+
+    def _build_taste_index(self) -> None:
+        n = len(self.movies)
+        if n == 0:
+            return
+        docs = [_movie_taste_terms(m) for m in self.movies]
+        df: Counter[str] = Counter()
+        for d in docs:
+            df.update(d.keys())
+
+        # A feature shared by fewer than 2 films cannot connect anything
+        by_prefix: dict[str, list[str]] = {}
+        for term, freq in df.items():
+            if freq < 2:
+                continue
+            by_prefix.setdefault(term.split(":", 1)[0], []).append(term)
+        selected: list[str] = []
+        for prefix, quota in TASTE_QUOTAS.items():
+            terms = sorted(by_prefix.get(prefix, []), key=lambda t: (-df[t], t))
+            selected.extend(terms[:quota])
+        if not selected:
+            return
+
+        vocab = {t: i for i, t in enumerate(selected)}
+        mat = np.zeros((n, len(vocab)), dtype=np.float32)
+        for row, d in enumerate(docs):
+            for term, weight in d.items():
+                col = vocab.get(term)
+                if col is not None:
+                    mat[row, col] = weight * (math.log((1.0 + n) / (1.0 + df[term])) + 1.0)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        self.taste_matrix = mat / norms
 
     def _build_index(self) -> None:
         n = len(self.movies)
@@ -243,22 +373,40 @@ class CatalogEngine:
         return vec / norm
 
     def _shared_traits(self, a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+        """Most specific shared features first: director, then mood/keyword, genre last."""
         traits: list[str] = []
-        if a.get("director") and a.get("director") == b.get("director"):
-            traits.append(f"reż. {a['director']}")
-        shared_genres = [g for g in (a.get("genres") or []) if g in (b.get("genres") or [])]
-        traits.extend(shared_genres[:2])
-        shared_moods = [m for m in (a.get("moods") or []) if m in (b.get("moods") or [])]
-        if shared_moods:
-            traits.append(shared_moods[0])
-        elif a.get("keywords") and b.get("keywords"):
-            shared_kw = [k for k in a["keywords"] if k in b["keywords"]]
-            if shared_kw:
-                traits.append(shared_kw[0])
-        return traits[:3]
+        a_dirs = [d.strip() for d in (a.get("director") or "").split(",") if d.strip()]
+        b_dirs = {d.strip() for d in (b.get("director") or "").split(",") if d.strip()}
+        shared_dirs = [d for d in a_dirs if d in b_dirs]
+        if shared_dirs:
+            traits.append(f"reż. {shared_dirs[0]}")
+        b_moods = set(b.get("moods") or [])
+        shared_moods = [
+            m for m in (a.get("moods") or [])
+            if m in b_moods and m.lower() not in NON_TASTE_MOODS
+        ]
+        b_kw = set(b.get("keywords") or [])
+        shared_kw = [k for k in (a.get("keywords") or []) if k in b_kw]
+        for t in shared_moods + shared_kw:
+            if len(traits) >= 2:
+                break
+            t_low = t.lower()
+            if any(t_low in x.lower() or x.lower() in t_low for x in traits):
+                continue
+            traits.append(t)
+        if not traits:
+            b_genres = set(b.get("genres") or [])
+            traits.extend([g for g in (a.get("genres") or []) if g in b_genres][:1])
+        return traits[:2]
 
-    def _attach_links(self, movie: dict[str, Any]) -> dict[str, Any]:
+    def _attach_links(
+        self, movie: dict[str, Any], interaction: str | None = None
+    ) -> dict[str, Any]:
         enriched = dict(movie)
+        if interaction is not None or "interaction" not in enriched:
+            enriched["interaction"] = interaction
+        else:
+            enriched["interaction"] = None
         query = (movie.get("title_pl") or movie.get("original_title") or "").replace(" ", "%20")
         offers = movie.get("offers") or [
             {"provider": slug, "monetization": "flatrate"}
@@ -304,8 +452,11 @@ class CatalogEngine:
         year_from: int | None = None,
         year_to: int | None = None,
         include_interacted: bool = False,
+        interaction: str | None = None,
     ) -> bool:
-        if not include_interacted and movie.get("interaction") in ("loved", "watched_ok", "disliked", "hidden"):
+        if movie.get("_anchor_only"):
+            return False
+        if not include_interacted and interaction in ("loved", "watched_ok", "disliked", "hidden"):
             return False
         if providers or monetizations:
             offers = movie.get("offers") or [
@@ -347,10 +498,15 @@ class CatalogEngine:
         year_to: int | None = None,
         query: str | None = None,
         include_interacted: bool = False,
-        limit: int = 40,
+        limit: int = 36,
+        offset: int = 0,
+        user_interactions: dict[int, str] | None = None,
     ) -> dict[str, Any]:
         """Run Discovery or Vibe Search over the catalog."""
-        if preset == "for_you" and not (query and query.strip()):
+        interactions = user_interactions or {}
+        q_clean = (query or "").strip()
+
+        if preset == "for_you" and not q_clean:
             return self.recommend_for_user(
                 providers=providers,
                 monetizations=monetizations,
@@ -360,6 +516,8 @@ class CatalogEngine:
                 year_from=year_from,
                 year_to=year_to,
                 limit=limit,
+                offset=offset,
+                user_interactions=interactions,
             )
 
         prov_set = set(providers) if providers else None
@@ -368,8 +526,47 @@ class CatalogEngine:
         if preset == "short_tonight" and effective_max_runtime is None:
             effective_max_runtime = 105
 
+        # Fast path: pre-sorted presets without search query (early exit after offset + limit + 1!)
+        if not q_clean and preset in ("top_unwatched", "short_tonight", "new_arrivals"):
+            order = self.order_by_new if preset == "new_arrivals" else self.order_by_rating
+            need = offset + limit + 1
+            matched: list[int] = []
+            for idx in order:
+                m = self.movies[idx]
+                if not self._passes_filters(
+                    m,
+                    providers=prov_set,
+                    monetizations=mon_set,
+                    genre=genre,
+                    min_rating=min_rating,
+                    max_runtime=effective_max_runtime,
+                    year_from=year_from,
+                    year_to=year_to,
+                    include_interacted=include_interacted,
+                    interaction=interactions.get(m["tmdb_id"]),
+                ):
+                    continue
+                matched.append(idx)
+                if len(matched) >= need:
+                    break
+            has_more = len(matched) > offset + limit
+            page = matched[offset : offset + limit]
+            items = []
+            for idx in page:
+                m = self.movies[idx]
+                item = self._attach_links(m, interaction=interactions.get(m["tmdb_id"]))
+                item["reasons"] = []
+                items.append(item)
+            return {
+                "preset": preset,
+                "has_more": has_more,
+                "total": len(page) + offset + (1 if has_more else 0),
+                "items": items,
+            }
+
         candidates: list[tuple[int, dict[str, Any]]] = []
-        for idx, m in enumerate(self.movies):
+        for idx in self.order_by_rating:
+            m = self.movies[idx]
             if not self._passes_filters(
                 m,
                 providers=prov_set,
@@ -380,6 +577,7 @@ class CatalogEngine:
                 year_from=year_from,
                 year_to=year_to,
                 include_interacted=include_interacted,
+                interaction=interactions.get(m["tmdb_id"]),
             ):
                 continue
             if preset == "hidden_gems":
@@ -396,13 +594,12 @@ class CatalogEngine:
                         continue
             candidates.append((idx, m))
 
-        q_clean = (query or "").strip()
         if q_clean:
             q_vec = self._vectorize_query(q_clean)
             q_lower = q_clean.lower()
             all_sims = (self.matrix @ q_vec) if (q_vec is not None and self.matrix.shape[0] > 0) else None
             words = [w for w in TOKEN_RE.findall(q_lower) if w not in STOP_WORDS]
-            scored: list[tuple[float, dict[str, Any]]] = []
+            scored: list[tuple[float, int, float]] = []
             for idx, m in candidates:
                 sem = float(all_sims[idx]) if all_sims is not None else 0.0
                 lex = 0.0
@@ -418,53 +615,54 @@ class CatalogEngine:
 
                 relevance = 0.65 * sem + 0.35 * lex
                 if relevance > 0.08:
-                    item = self._attach_links(m)
-                    quality_norm = max(0.0, min(1.0, (m["bayesian_score"] - 5.5) / 3.5))
-                    # Exact title matches always rank first; mood/vibe queries balance relevance + quality
+                    quality_norm = float(self.quality_vec[idx])
                     rank_score = (
                         (1.2 + relevance)
                         if q_lower in title_hay
                         else (0.64 * relevance + 0.36 * quality_norm)
                     )
-                    item["match_score"] = round(min(99.0, relevance * 140.0), 0)
-                    item["reasons"] = [f"Pasuje do klimatu: „{q_clean}”"]
-                    scored.append((rank_score, item))
+                    scored.append((rank_score, idx, relevance))
 
             scored.sort(key=lambda x: x[0], reverse=True)
+            page = scored[offset : offset + limit]
+            items = []
+            for _, idx, relevance in page:
+                m = self.movies[idx]
+                item = self._attach_links(m, interaction=interactions.get(m["tmdb_id"]))
+                item["match_score"] = round(min(99.0, relevance * 140.0), 0)
+                item["reasons"] = []
+                items.append(item)
             return {
                 "preset": "vibe_search",
+                "has_more": len(scored) > offset + limit,
                 "total": len(scored),
-                "items": [item for _, item in scored[:limit]],
+                "items": items,
             }
 
-        ranked: list[tuple[float, dict[str, Any]]] = []
-        for _, m in candidates:
-            item = self._attach_links(m)
+        ranked: list[tuple[float, int]] = []
+        for idx, m in candidates:
             if preset == "hidden_gems":
                 votes = max(m.get("primary_votes", 1000), 1000)
                 imdb_bonus = 0.45 if m.get("rating_source") == "IMDb" else 0.0
                 obscurity_bonus = max(0.0, 1.0 - (math.log10(votes) - 3.6) / 2.2)
                 score = m["bayesian_score"] * 0.85 + obscurity_bonus * 1.15 + imdb_bonus
-                item["reasons"] = [
-                    f"Ukryta perełka: {m['primary_rating']} {m['rating_source']} ({m['primary_votes']:,} głosów)".replace(",", " ")
-                ]
-            elif preset == "short_tonight":
-                score = m["bayesian_score"]
-                item["reasons"] = [f"Zwarty seans: {m['runtime']} min"]
-            elif preset == "new_arrivals":
-                year_bonus = (m.get("release_year") or 2000) * 0.02
-                score = year_bonus + m["bayesian_score"] * 0.25
-                item["reasons"] = [f"Nowość z {m.get('release_year') or 'ostatnich lat'}"]
             else:
                 score = m["bayesian_score"]
-                item["reasons"] = []
-            ranked.append((score, item))
+            ranked.append((score, idx))
 
         ranked.sort(key=lambda x: x[0], reverse=True)
+        page = ranked[offset : offset + limit]
+        items = []
+        for _, idx in page:
+            m = self.movies[idx]
+            item = self._attach_links(m, interaction=interactions.get(m["tmdb_id"]))
+            item["reasons"] = []
+            items.append(item)
         return {
             "preset": preset,
+            "has_more": len(ranked) > offset + limit,
             "total": len(ranked),
-            "items": [item for _, item in ranked[:limit]],
+            "items": items,
         }
 
     def recommend_for_user(
@@ -476,38 +674,37 @@ class CatalogEngine:
         max_runtime: int | None = None,
         year_from: int | None = None,
         year_to: int | None = None,
-        limit: int = 30,
+        limit: int = 36,
+        offset: int = 0,
+        user_interactions: dict[int, str] | None = None,
     ) -> dict[str, Any]:
-        """Explainable multi-anchor recommender with negative penalties & MMR diversity."""
+        """Taste profile from films marked as great, blended with the TMDB "viewers also liked" graph.
+
+        Only "loved" drives recommendations; "disliked" pushes away; "watched_ok", "hidden"
+        and "watchlist" only remove films from the list.
+        """
+        interactions = user_interactions or {}
         prov_set = set(providers) if providers else None
         mon_set = set(monetizations) if monetizations else None
 
-        pos_anchors: list[tuple[int, float, dict[str, Any]]] = []
-        neg_anchors: list[tuple[int, float]] = []
+        loved = [i for i, m in enumerate(self.movies) if interactions.get(m["tmdb_id"]) == "loved"]
+        disliked = [i for i, m in enumerate(self.movies) if interactions.get(m["tmdb_id"]) == "disliked"]
 
-        weights = {
-            "loved": 1.0,
-            "watchlist": 0.45,
-            "watched_ok": 0.28,
-            "disliked": -0.80,
-            "hidden": -0.30,
-        }
+        if len(loved) < MIN_LOVED:
+            return {
+                "preset": "for_you",
+                "needs_calibration": True,
+                "loved_count": len(loved),
+                "min_loved": MIN_LOVED,
+                "total": 0,
+                "items": [],
+            }
 
-        for idx, m in enumerate(self.movies):
-            st = m.get("interaction")
-            if not st:
-                continue
-            w = weights.get(st, 0.0)
-            if w > 0:
-                pos_anchors.append((idx, w, m))
-            elif w < 0:
-                neg_anchors.append((idx, abs(w)))
-
-        candidate_indices: list[int] = []
-        for idx, m in enumerate(self.movies):
-            if m.get("interaction") is not None:
-                continue
-            if self._passes_filters(
+        candidates = [
+            idx
+            for idx, m in enumerate(self.movies)
+            if interactions.get(m["tmdb_id"]) is None
+            and self._passes_filters(
                 m,
                 providers=prov_set,
                 monetizations=mon_set,
@@ -517,112 +714,103 @@ class CatalogEngine:
                 year_from=year_from,
                 year_to=year_to,
                 include_interacted=False,
-            ):
-                candidate_indices.append(idx)
-
-        if not candidate_indices:
-            return {"preset": "for_you", "calibrated": len(pos_anchors) > 0, "total": 0, "items": []}
-
-        # Cold start before first rating: diverse high-quality unwatched selection
-        if not pos_anchors:
-            scored_cold = sorted(
-                candidate_indices,
-                key=lambda i: self.movies[i]["bayesian_score"],
-                reverse=True,
+                interaction=None,
             )
-            pool = scored_cold[: min(len(scored_cold), max(limit * 4, 120))]
-            chosen = self._mmr_diversify(
-                pool,
-                base_scores={i: self.movies[i]["bayesian_score"] / 10.0 for i in pool},
-                limit=limit,
-                lam=0.72,
-            )
-            items = []
-            for idx in chosen:
-                item = self._attach_links(self.movies[idx])
-                item["match_score"] = None
-                item["reasons"] = []
-                items.append(item)
-            return {
-                "preset": "for_you",
-                "calibrated": False,
-                "anchors_count": 0,
-                "total": len(candidate_indices),
-                "items": items,
-            }
+        ]
+        base = {"preset": "for_you", "needs_calibration": False, "loved_count": len(loved)}
+        if not candidates:
+            return {**base, "total": 0, "items": []}
 
-        # Multi-anchor similarity (cluster-preserving: top-2 positive anchors drive each candidate)
-        pos_idx = [p[0] for p in pos_anchors]
-        pos_w = np.array([p[1] for p in pos_anchors], dtype=np.float32)
-        cand_mat = self.matrix[candidate_indices]
-        pos_mat = self.matrix[pos_idx]
-        sim_pos = cand_mat @ pos_mat.T  # shape: (C, P)
+        T = self.taste_matrix
+        cand_mat = T[candidates]
+        loved_mat = T[loved]
 
-        neg_penalty = np.zeros(len(candidate_indices), dtype=np.float32)
-        if neg_anchors:
-            neg_idx = [n[0] for n in neg_anchors]
-            neg_w = np.array([n[1] for n in neg_anchors], dtype=np.float32)
-            sim_neg = cand_mat @ self.matrix[neg_idx].T
-            weighted_neg = sim_neg * neg_w[None, :]
-            neg_penalty = np.max(weighted_neg, axis=1)
+        # 1. Content: whole-profile similarity (proportions of your taste) + closest single favourite
+        anchor_sims = cand_mat @ loved_mat.T
+        profile = loved_mat.mean(axis=0)
+        if disliked:
+            profile = profile - 0.5 * T[disliked].mean(axis=0)
+        p_norm = float(np.linalg.norm(profile))
+        profile_sim = (cand_mat @ (profile / p_norm)) if p_norm > 0 else np.zeros(len(candidates))
+        top_anchor = np.argmax(anchor_sims, axis=1)
+        top_sim = anchor_sims[np.arange(len(candidates)), top_anchor]
+        content = 0.6 * np.clip(profile_sim, 0.0, None) + 0.4 * top_sim
+        c_max = float(content.max())
+        content_n = content / c_max if c_max > 0 else content
 
-        base_scores: dict[int, float] = {}
-        explanations: dict[int, tuple[float, list[str]]] = {}
+        penalty = np.zeros(len(candidates), dtype=np.float32)
+        if disliked:
+            neg = (cand_mat @ T[disliked].T).max(axis=1)
+            penalty = np.clip(neg - 0.25, 0.0, None) * 0.8
 
-        for row_pos, idx in enumerate(candidate_indices):
-            m = self.movies[idx]
-            weighted_sims = sim_pos[row_pos] * pos_w
-            order = np.argsort(weighted_sims)[::-1]
-            top_k = order[: min(2, len(order))]
+        # 2. Graph: TMDB "viewers also liked" edges from your favourites
+        cand_pos = {self.movies[idx]["tmdb_id"]: pos for pos, idx in enumerate(candidates)}
+        graph_raw = np.zeros(len(candidates), dtype=np.float32)
+        graph_neg = np.zeros(len(candidates), dtype=np.float32)
+        graph_sources: dict[int, list[tuple[float, int]]] = {}
+        has_graph = False
+        for a_idx in loved:
+            edges = self.rec_edges.get(self.movies[a_idx]["tmdb_id"])
+            if not edges:
+                continue
+            has_graph = True
+            for target, rank in edges:
+                pos = cand_pos.get(target)
+                if pos is None:
+                    continue
+                w = _graph_weight(rank)
+                graph_raw[pos] += w
+                graph_sources.setdefault(pos, []).append((w, a_idx))
+        for d_idx in disliked:
+            for target, rank in self.rec_edges.get(self.movies[d_idx]["tmdb_id"], []):
+                pos = cand_pos.get(target)
+                if pos is not None:
+                    graph_neg[pos] += _graph_weight(rank)
+        graph = 1.0 - np.exp(-graph_raw)
+        graph_pen = 1.0 - np.exp(-graph_neg)
 
-            # Soft-max emphasis on the closest liked movie(s) so multi-genre tastes stay sharp
-            if len(top_k) == 1:
-                taste_raw = float(weighted_sims[top_k[0]])
-            else:
-                taste_raw = 0.70 * float(weighted_sims[top_k[0]]) + 0.30 * float(weighted_sims[top_k[1]])
+        quality = self.quality_vec[candidates]
 
-            taste_net = taste_raw - 0.55 * float(neg_penalty[row_pos])
-            quality_norm = max(0.0, min(1.0, (m["bayesian_score"] - 5.5) / 3.5))
-            final_score = 0.68 * taste_net + 0.32 * quality_norm
-            base_scores[idx] = final_score
+        if has_graph:
+            scores = 0.45 * graph + 0.35 * content_n + 0.20 * quality - penalty - 0.30 * graph_pen
+        else:
+            scores = 0.72 * content_n + 0.28 * quality - penalty
 
-            # Human-readable Polish explanation
-            top_titles: list[str] = []
-            traits: list[str] = []
-            for k in top_k:
-                if float(sim_pos[row_pos, k]) > 0.08:
-                    anchor_movie = pos_anchors[int(k)][2]
-                    top_titles.append(anchor_movie["title_pl"])
-                    if not traits:
-                        traits = self._shared_traits(anchor_movie, m)
+        target_n = offset + limit
+        pool_size = min(len(candidates), max(target_n * 3, 180))
+        if len(candidates) > pool_size:
+            top_pos = np.argpartition(scores, -pool_size)[-pool_size:]
+            top_pos = top_pos[np.argsort(scores[top_pos])[::-1]]
+        else:
+            top_pos = np.argsort(scores)[::-1]
 
-            reasons: list[str] = []
-            if top_titles:
-                reasons.append(f"Bo polubiłeś: {', '.join(top_titles)}")
-            if traits:
-                reasons.append(f"Wspólny klimat: {', '.join(traits)}")
-            if not reasons:
-                reasons.append("Mocna ocena na Twoich platformach")
+        pre_sorted = [candidates[int(p)] for p in top_pos]
+        base_scores = {candidates[int(p)]: float(scores[int(p)]) for p in top_pos}
+        chosen_all = self._mmr_diversify(pre_sorted, base_scores, limit=target_n, lam=0.8)
+        chosen = chosen_all[offset : offset + limit]
 
-            match_pct = int(max(45, min(98, round(52 + taste_net * 95 + quality_norm * 14))))
-            explanations[idx] = (match_pct, reasons)
-
-        pre_sorted = sorted(candidate_indices, key=lambda i: base_scores[i], reverse=True)
-        chosen = self._mmr_diversify(pre_sorted[: min(len(pre_sorted), limit * 3)], base_scores, limit=limit, lam=0.80)
-
+        pos_of = {candidates[int(p)]: int(p) for p in top_pos}
         items = []
         for idx in chosen:
+            pos = pos_of[idx]
             item = self._attach_links(self.movies[idx])
-            match_pct, reasons = explanations[idx]
-            item["match_score"] = match_pct
-            item["reasons"] = reasons
+            sources = sorted(graph_sources.get(pos, []), reverse=True)
+            if sources:
+                titles = list(dict.fromkeys(self.movies[a]["title_pl"] for _, a in sources))[:2]
+                item["reasons"] = [f"Oglądają go fani: {', '.join(titles)}"]
+            elif float(top_sim[pos]) > 0.12:
+                anchor = self.movies[loved[int(top_anchor[pos])]]
+                traits = self._shared_traits(anchor, self.movies[idx])
+                suffix = f" ({', '.join(traits)})" if traits else ""
+                item["reasons"] = [f"Podobny do: {anchor['title_pl']}{suffix}"]
+            else:
+                item["reasons"] = []
             items.append(item)
 
         return {
-            "preset": "for_you",
-            "calibrated": True,
-            "anchors_count": len(pos_anchors),
-            "total": len(candidate_indices),
+            **base,
+            "has_more": len(candidates) > offset + limit,
+            "total": len(candidates),
             "items": items,
         }
 
@@ -634,18 +822,18 @@ class CatalogEngine:
         lam: float = 0.80,
     ) -> list[int]:
         """Maximal Marginal Relevance to avoid clustering 4 identical movies together."""
-        if len(ranked_indices) <= 1 or self.matrix.shape[0] == 0:
+        if len(ranked_indices) <= 1 or self.taste_matrix.shape[0] == 0:
             return ranked_indices[:limit]
 
         selected: list[int] = [ranked_indices[0]]
         remaining = list(ranked_indices[1:])
 
         while remaining and len(selected) < limit:
-            sel_mat = self.matrix[selected]
+            sel_mat = self.taste_matrix[selected]
             best_idx = remaining[0]
             best_mmr = -1e9
             for cand in remaining:
-                redundancy = float(np.max(sel_mat @ self.matrix[cand]))
+                redundancy = float(np.max(sel_mat @ self.taste_matrix[cand]))
                 mmr_score = lam * base_scores[cand] - (1.0 - lam) * redundancy
                 if mmr_score > best_mmr:
                     best_mmr = mmr_score
@@ -655,29 +843,43 @@ class CatalogEngine:
 
         return selected
 
-    def similar_movies(self, tmdb_id: int, limit: int = 8) -> list[dict[str, Any]]:
-        """Find unwatched active movies on the user's platforms most similar to tmdb_id."""
+    def similar_movies(
+        self,
+        tmdb_id: int,
+        limit: int = 8,
+        user_interactions: dict[int, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Unwatched films most related to tmdb_id: TMDB graph first, shared taste features second."""
+        interactions = user_interactions or {}
         idx = self.id_to_idx.get(tmdb_id)
-        if idx is None or self.matrix.shape[0] == 0:
+        if idx is None or self.taste_matrix.shape[0] == 0:
             return []
 
         anchor = self.movies[idx]
-        sims = self.matrix @ self.matrix[idx]
+        sims = self.taste_matrix @ self.taste_matrix[idx]
+        graph = {target: _graph_weight(rank) for target, rank in self.rec_edges.get(tmdb_id, [])}
         scored: list[tuple[float, int]] = []
         for other_idx, sim in enumerate(sims):
             if other_idx == idx:
                 continue
             other = self.movies[other_idx]
-            if other.get("interaction") in ("loved", "watched_ok", "disliked", "hidden"):
+            if other.get("_anchor_only"):
                 continue
-            combined = 0.78 * float(sim) + 0.22 * ((other["bayesian_score"] - 5.5) / 3.5)
+            if interactions.get(other["tmdb_id"]) in ("loved", "watched_ok", "disliked", "hidden"):
+                continue
+            quality = max(0.0, min(1.0, (other["bayesian_score"] - 5.5) / 3.5))
+            g = graph.get(other["tmdb_id"], 0.0)
+            if graph:
+                combined = 0.5 * g + 0.35 * float(sim) + 0.15 * quality
+            else:
+                combined = 0.8 * float(sim) + 0.2 * quality
             scored.append((combined, other_idx))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         out = []
         for _, other_idx in scored[:limit]:
             m = self.movies[other_idx]
-            item = self._attach_links(m)
+            item = self._attach_links(m, interaction=interactions.get(m["tmdb_id"]))
             traits = self._shared_traits(anchor, m)
             item["reasons"] = [f"Wspólne: {', '.join(traits)}"] if traits else []
             out.append(item)
@@ -688,24 +890,26 @@ class CatalogEngine:
         providers: list[str] | None = None,
         monetizations: list[str] | None = None,
         limit: int = 30,
+        user_interactions: dict[int, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Return highest-visibility unwatched films for fast 2-minute calibration."""
+        interactions = user_interactions or {}
         prov_set = set(providers) if providers else None
         mon_set = set(monetizations) if monetizations else None
-        candidates = [
-            m
-            for m in self.movies
-            if m.get("interaction") is None
-            and self._passes_filters(
-                m, providers=prov_set, monetizations=mon_set, include_interacted=False
-            )
-        ]
-        # Prioritize widely-seen movies first (highest votes + popularity) so user clears watched hits quickly
-        candidates.sort(
-            key=lambda m: (
-                math.log1p(m.get("primary_votes", 0)) * 0.65
-                + math.log1p(m.get("popularity", 0.0)) * 0.35
-            ),
-            reverse=True,
-        )
-        return [self._attach_links(m) for m in candidates[:limit]]
+        picked: list[dict[str, Any]] = []
+        for idx in self.order_by_triage:
+            m = self.movies[idx]
+            if interactions.get(m["tmdb_id"]) is not None:
+                continue
+            if not self._passes_filters(
+                m,
+                providers=prov_set,
+                monetizations=mon_set,
+                include_interacted=False,
+                interaction=None,
+            ):
+                continue
+            picked.append(self._attach_links(m))
+            if len(picked) >= limit:
+                break
+        return picked

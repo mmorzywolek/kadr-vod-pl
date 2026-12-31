@@ -3,66 +3,119 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KADR · Polski Katalog VOD</title>
-  <meta name="description" content="Osobisty katalog filmów na 14 polskich platformach VOD — abonament, darmowe i wypożyczenia — z rekomendacjami bez obejrzanych tytułów." />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='3' fill='%230a0a0b'/><text x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23d89f48' font-family='Georgia,serif' font-size='20'>K</text></svg>" />
+  <title>Kadr</title>
+  <meta name="description" content="Katalog filmów na polskich platformach VOD z rekomendacjami bez obejrzanych tytułów." />
+  <meta name="theme-color" content="#0c0c0e" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4' fill='%230c0c0e'/><text x='50%25' y='56%25' dominant-baseline='middle' text-anchor='middle' fill='%23f2f0ec' font-family='Arial Narrow,sans-serif' font-weight='700' font-size='20'>K</text></svg>" />
+  <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
+  <link rel="dns-prefetch" href="https://image.tmdb.org" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Schibsted+Grotesk:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,500&family=Lato:ital,wght@0,400;0,700;1,400&display=swap" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
+  <div class="auth-screen hidden" id="auth-screen">
+    <div class="auth-card">
+      <div class="brand-mark auth-brand">Kadr</div>
+
+      <div id="auth-credentials-pane">
+        <div class="seg-group auth-tabs" id="auth-mode-tabs" role="tablist">
+          <button class="seg-btn active" data-auth-mode="login" type="button" role="tab">Zaloguj</button>
+          <button class="seg-btn" data-auth-mode="register" type="button" role="tab">Załóż konto</button>
+        </div>
+
+        <form id="login-form" class="auth-form">
+          <div>
+            <label class="field-label" for="login-email">E-mail</label>
+            <input
+              type="email"
+              id="login-email"
+              autocomplete="email"
+              required
+            />
+          </div>
+          <div>
+            <label class="field-label" for="login-password">Hasło</label>
+            <input
+              type="password"
+              id="login-password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <div class="sync-error hidden" id="login-error"></div>
+          <button type="submit" class="btn-primary auth-submit" id="btn-login-submit">Zaloguj</button>
+        </form>
+
+        <a class="btn-google hidden" id="btn-google-login" href="/api/auth/google/start">
+          <svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3.02h3.88c2.27-2.09 3.54-5.17 3.54-8.89Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3.02c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.11A12 12 0 0 0 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.01-3.11Z"/>
+            <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.59 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4.01 3.11c.95-2.84 3.6-4.95 6.72-4.95Z"/>
+          </svg>
+          <span>Kontynuuj z Google</span>
+        </a>
+
+        <button type="button" class="text-btn auth-alt" id="btn-show-tv-code">Zaloguj kodem z innego urządzenia</button>
+      </div>
+
+      <div id="tv-code-box" class="tv-code-box hidden">
+        <div class="tv-code-value" id="tv-code-value">---</div>
+        <p class="tv-code-hint" id="tv-code-hint">Wpisz ten kod na komputerze lub telefonie w oknie Połącz TV.</p>
+        <div class="tv-code-actions">
+          <button type="button" class="btn-ghost" id="btn-refresh-tv-code">Nowy kod</button>
+          <button type="button" class="text-btn" id="btn-back-to-password">Wpisz e-mail i hasło</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-shell">
   <header class="topbar">
     <div class="topbar-inner">
       <button class="brand" id="brand-home" type="button">
-        <span class="brand-mark">KADR</span>
-        <span class="brand-region">PL · 14 VOD</span>
+        <span class="brand-mark">Kadr</span>
       </button>
 
       <nav class="main-nav" aria-label="Główna nawigacja">
         <button class="nav-btn active" data-view="discover" id="nav-discover" type="button">Katalog</button>
-        <button class="nav-btn" data-view="triage" id="nav-triage" type="button">
-          Kalibracja
-          <span class="nav-sup">1–5</span>
-        </button>
+        <button class="nav-btn" data-view="triage" id="nav-triage" type="button">Kalibracja</button>
         <button class="nav-btn" data-view="watchlist" id="nav-watchlist" type="button">
-          Na później
-          <span class="nav-sup" id="count-watchlist">0</span>
+          <span>Na później</span>
+          <span class="nav-count hidden" id="count-watchlist"></span>
         </button>
-        <button class="nav-btn" data-view="history" id="nav-history" type="button">
-          Historia
-          <span class="nav-sup" id="count-history">0</span>
-        </button>
+        <button class="nav-btn" data-view="history" id="nav-history" type="button">Historia</button>
       </nav>
 
       <div class="topbar-right">
-        <button class="sync-link" id="btn-open-sync" type="button" title="Synchronizuj katalog z TMDB i IMDb">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;">
-            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-            <path d="M3 3v5h5"></path>
-            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
-            <path d="M16 16h5v5"></path>
-          </svg>
-          <span id="sync-label">Katalog PL</span>
+        <button class="btn-ghost" id="btn-toggle-tv" type="button" title="Większy układ pod pilota i ekran telewizora">
+          Tryb TV
+        </button>
+        <button class="btn-ghost hidden" id="btn-open-pair-tv" type="button">
+          Połącz TV
+        </button>
+        <button class="btn-ghost" id="btn-open-sync" type="button" title="Pobierz aktualny katalog z TMDB i oceny z IMDb">
+          Synchronizuj katalog
+        </button>
+        <button class="btn-ghost hidden" id="btn-logout" type="button">
+          Wyloguj
         </button>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- VIEW 1: EDITORIAL CATALOG & DISCOVERY -->
     <section id="view-discover" class="view active">
-      <!-- Featured Cinema Still Hero -->
-      <div class="cinema-hero hidden" id="cinema-hero"></div>
-
-      <!-- Razor-thin Architectural Filter Rail -->
-      <div class="filter-rail">
-        <div class="rail-row-top">
+      <div class="toolbar">
+        <div class="toolbar-top">
           <div class="presets-bar" role="tablist" aria-label="Sekcje katalogu">
             <button class="preset-tab active" data-preset="for_you" role="tab" type="button">Dla Ciebie</button>
             <button class="preset-tab" data-preset="hidden_gems" role="tab" type="button">Ukryte perełki</button>
             <button class="preset-tab" data-preset="top_unwatched" role="tab" type="button">Top nieobejrzane</button>
-            <button class="preset-tab" data-preset="short_tonight" role="tab" type="button">Krótkie &le; 105 min</button>
+            <button class="preset-tab" data-preset="short_tonight" role="tab" type="button">Do 105 min</button>
             <button class="preset-tab" data-preset="new_arrivals" role="tab" type="button">Nowości</button>
           </div>
 
@@ -74,161 +127,125 @@
             <input
               type="search"
               id="vibe-input"
-              placeholder="Szukaj tytułu, reżysera lub klimatu..."
+              aria-label="Szukaj filmów"
+              placeholder="Tytuł, reżyser lub klimat"
               autocomplete="off"
             />
-            <button class="clear-search hidden" id="btn-clear-search" type="button" aria-label="Wyczyść">&times;</button>
+            <button class="clear-search hidden" id="btn-clear-search" type="button" aria-label="Wyczyść wyszukiwanie">&times;</button>
           </div>
         </div>
 
-        <div class="rail-row-bottom">
-          <div class="rail-left">
+        <div class="toolbar-filters">
+          <div class="filters-left">
             <div class="popover-anchor">
-              <button class="provider-trigger" id="btn-provider-menu" type="button" aria-expanded="false">
-                <span id="provider-trigger-label">Wszystkie platformy</span>
-                <span class="badge-count" id="provider-trigger-count">14</span>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;">
+              <button class="control-trigger" id="btn-provider-menu" type="button" aria-expanded="false">
+                <span id="provider-trigger-label">Platformy</span>
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
               </button>
               <div class="provider-popover hidden" id="provider-popover">
                 <div class="popover-head">
-                  <span>Platformy w Polsce</span>
-                  <div class="popover-actions">
-                    <button class="text-link-btn" id="btn-prov-all" type="button">Wszystkie</button>
-                    <button class="text-link-btn" id="btn-prov-clear" type="button">Wyczyść</button>
-                  </div>
+                  <span>Platformy</span>
+                  <button class="text-btn hidden" id="btn-prov-clear" type="button">Wyczyść</button>
                 </div>
                 <div class="popover-grid" id="provider-popover-grid"></div>
               </div>
             </div>
 
-            <div class="mon-links" id="monetization-group" role="group" aria-label="Dostępność">
-              <button class="mon-btn active" data-mon="all" type="button">Wszystkie</button>
-              <button class="mon-btn" data-mon="flatrate" type="button">Abonament</button>
-              <button class="mon-btn" data-mon="free" type="button">Darmowe</button>
-              <button class="mon-btn" data-mon="rent" type="button">Wypożycz</button>
-              <button class="mon-btn" data-mon="buy" type="button">Kup</button>
+            <div class="seg-group" id="monetization-group" role="group" aria-label="Dostępność">
+              <button class="seg-btn active" data-mon="all" type="button">Wszystkie</button>
+              <button class="seg-btn" data-mon="flatrate" type="button">Abonament</button>
+              <button class="seg-btn" data-mon="free" type="button">Darmowe</button>
+              <button class="seg-btn" data-mon="rent" type="button">Wypożycz</button>
+              <button class="seg-btn" data-mon="buy" type="button">Kup</button>
             </div>
           </div>
 
-          <div class="rail-right">
-            <select class="rail-select" id="filter-genre" aria-label="Gatunek">
+          <div class="filters-right">
+            <select class="filter-select" id="filter-genre" aria-label="Gatunek">
               <option value="">Gatunek</option>
             </select>
-            <select class="rail-select" id="filter-rating" aria-label="Minimalna ocena">
+            <select class="filter-select" id="filter-rating" aria-label="Minimalna ocena">
               <option value="">Ocena</option>
-              <option value="7.0">&ge; 7.0</option>
-              <option value="7.5">&ge; 7.5</option>
-              <option value="8.0">&ge; 8.0</option>
+              <option value="7.0">Od 7.0</option>
+              <option value="7.5">Od 7.5</option>
+              <option value="8.0">Od 8.0</option>
             </select>
-            <select class="rail-select" id="filter-runtime" aria-label="Czas trwania">
+            <select class="filter-select" id="filter-runtime" aria-label="Czas trwania">
               <option value="">Czas</option>
-              <option value="100">&le; 100 min</option>
-              <option value="120">&le; 2 godz.</option>
-              <option value="150">&le; 2,5 godz.</option>
+              <option value="100">Do 100 min</option>
+              <option value="120">Do 120 min</option>
+              <option value="150">Do 150 min</option>
             </select>
-            <button class="text-link-btn hidden" id="btn-reset-filters" type="button">Resetuj</button>
+            <button class="text-btn hidden" id="btn-reset-filters" type="button">Wyczyść filtry</button>
           </div>
         </div>
       </div>
 
-      <!-- Quiet editorial subbar: result count, mood tags, and subtle calibration prompt -->
-      <div class="editorial-subbar">
-        <div class="vibe-prompts">
-          <span class="mono" id="results-count">Ładowanie katalogu...</span>
-          <span aria-hidden="true">&middot;</span>
-          <button class="vibe-link" data-q="mroczny kryminał" type="button">mroczny kryminał</button>
-          <button class="vibe-link" data-q="kameralny" type="button">kameralny</button>
-          <button class="vibe-link" data-q="kosmos sci-fi" type="button">kosmos</button>
-          <button class="vibe-link" data-q="plot twist" type="button">plot twist</button>
-          <button class="vibe-link" data-q="europejski" type="button">europejski</button>
-        </div>
-        <button class="calibrate-inline hidden" id="btn-calibrate-inline" type="button">
-          Skalibruj gust w 2 minuty &rarr;
-        </button>
-      </div>
-
-      <!-- Poster-first Film Wall -->
       <div class="catalog-wrap">
         <div class="movie-grid" id="movie-grid"></div>
+        <div class="load-more-wrap hidden" id="load-more-wrap">
+          <button class="btn-ghost" id="btn-load-more" type="button">Pokaż więcej</button>
+        </div>
       </div>
     </section>
 
-    <!-- VIEW 2: SCREENING ROOM (QUICK TRIAGE) -->
     <section id="view-triage" class="view">
       <div class="triage-wrap">
-        <div class="triage-top">
-          <div>
-            <h1>Szybka kalibracja gustu</h1>
-            <p class="muted" style="margin:4px 0 0;">Oznaczaj filmy, które już widziałeś — znikną z katalogu i natychmiast nauczą rekomendacje.</p>
-          </div>
-          <span class="mono" id="triage-progress-label" style="color:var(--gold);font-size:12.5px;">0 w tej sesji</span>
+        <div class="triage-header">
+          <h1>Kalibracja</h1>
         </div>
 
         <div id="triage-stage" class="triage-stage"></div>
 
         <div class="triage-controls" id="triage-controls">
-          <button class="triage-btn" data-action="loved" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="heart"></span><kbd>1</kbd></span>
-            <span class="t-label">Świetny</span>
-            <span class="t-sub">Oglądałem</span>
+          <button class="triage-btn" data-action="loved" type="button" title="Na podstawie tych filmów powstają polecenia">
+            <span class="triage-btn-main"><span class="t-icon" data-svg="heart"></span><span>Świetny</span></span>
+            <kbd>1</kbd>
           </button>
-          <button class="triage-btn" data-action="watched_ok" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="check"></span><kbd>2</kbd></span>
-            <span class="t-label">OK</span>
-            <span class="t-sub">Oglądałem</span>
+          <button class="triage-btn" data-action="watched_ok" type="button" title="Znika z katalogu, nie wpływa na polecenia">
+            <span class="triage-btn-main"><span class="t-icon" data-svg="check"></span><span>Obejrzany</span></span>
+            <kbd>2</kbd>
           </button>
-          <button class="triage-btn" data-action="disliked" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="thumbDown"></span><kbd>3</kbd></span>
-            <span class="t-label">Słaby</span>
-            <span class="t-sub">Oglądałem</span>
+          <button class="triage-btn" data-action="disliked" type="button" title="Podobne filmy będą polecane rzadziej">
+            <span class="triage-btn-main"><span class="t-icon" data-svg="thumbDown"></span><span>Słaby</span></span>
+            <kbd>3</kbd>
           </button>
           <button class="triage-btn" data-action="hidden" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="eyeOff"></span><kbd>4</kbd></span>
-            <span class="t-label">Ukryj</span>
-            <span class="t-sub">Nie dla mnie</span>
+            <span class="triage-btn-main"><span class="t-icon" data-svg="eyeOff"></span><span>Ukryj</span></span>
+            <kbd>4</kbd>
           </button>
           <button class="triage-btn" data-action="watchlist" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="bookmark"></span><kbd>5</kbd></span>
-            <span class="t-label">Na później</span>
-            <span class="t-sub">Zapisz</span>
+            <span class="triage-btn-main"><span class="t-icon" data-svg="bookmark"></span><span>Na później</span></span>
+            <kbd>5</kbd>
           </button>
           <button class="triage-btn" data-action="skip" type="button">
-            <span class="triage-btn-top"><span class="t-icon" data-svg="skip"></span><kbd>Spacja</kbd></span>
-            <span class="t-label">Pomiń</span>
-            <span class="t-sub">Nie znam</span>
+            <span class="triage-btn-main"><span class="t-icon" data-svg="skip"></span><span>Pomiń</span></span>
+            <kbd>Spacja</kbd>
           </button>
         </div>
       </div>
     </section>
 
-    <!-- VIEW 3: WATCHLIST -->
     <section id="view-watchlist" class="view">
       <div class="page-header">
-        <div>
-          <h1>Na później</h1>
-          <p>Filmy odłożone na najbliższy wieczór. Gdy obejrzysz, oznacz jednym kliknięciem na plakacie.</p>
-        </div>
+        <h1>Na później</h1>
       </div>
       <div class="catalog-wrap">
         <div class="movie-grid" id="watchlist-grid"></div>
       </div>
     </section>
 
-    <!-- VIEW 4: HISTORY -->
     <section id="view-history" class="view">
       <div class="page-header">
-        <div>
-          <h1>Historia i ukryte</h1>
-          <p>Oznaczone tytuły nie pojawiają się w katalogu. W dowolnym momencie możesz zmienić ocenę lub przywrócić film.</p>
-        </div>
-        <div class="mon-links" id="history-filter-group">
-          <button class="mon-btn active" data-hstatus="all" type="button">Wszystkie</button>
-          <button class="mon-btn" data-hstatus="loved" type="button">Świetne</button>
-          <button class="mon-btn" data-hstatus="watched_ok" type="button">OK</button>
-          <button class="mon-btn" data-hstatus="disliked" type="button">Słabe</button>
-          <button class="mon-btn" data-hstatus="hidden" type="button">Ukryte</button>
+        <h1>Historia</h1>
+        <div class="seg-group" id="history-filter-group" role="group" aria-label="Filtr historii">
+          <button class="seg-btn active" data-hstatus="all" type="button">Wszystkie</button>
+          <button class="seg-btn" data-hstatus="loved" type="button">Świetne</button>
+          <button class="seg-btn" data-hstatus="watched_ok" type="button">Obejrzane</button>
+          <button class="seg-btn" data-hstatus="disliked" type="button">Słabe</button>
+          <button class="seg-btn" data-hstatus="hidden" type="button">Ukryte</button>
         </div>
       </div>
       <div class="catalog-wrap">
@@ -237,59 +254,50 @@
     </section>
   </main>
 
-  <!-- DETAIL MODAL -->
   <div class="modal-backdrop hidden" id="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title">
     <div class="detail-sheet">
-      <button class="modal-close" id="btn-close-detail" type="button" aria-label="Zamknij">
+      <button class="modal-close" id="btn-close-detail" type="button" aria-label="Zamknij okno">
         <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
       <div id="detail-content"></div>
     </div>
   </div>
 
-  <!-- SYNC MODAL -->
   <div class="modal-backdrop hidden" id="sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
     <div class="sync-sheet">
-      <button class="modal-close" id="btn-close-sync" type="button" aria-label="Zamknij">
+      <button class="modal-close" id="btn-close-sync" type="button" aria-label="Zamknij okno">
         <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
-      <h2 id="sync-modal-title">Synchronizacja katalogu PL</h2>
-      <p class="muted" style="margin:0;">
-        Pobierz świeży stan wszystkich polskich platform z darmowego TMDB API oraz oficjalnej bazy ocen IMDb. Twoje oceny zostaną zachowane.
-      </p>
-
-      <div class="sync-steps">
-        <div class="sync-step"><strong class="num">01</strong><span>Wygeneruj darmowy klucz na <strong>themoviedb.org</strong> (Ustawienia &rarr; API).</span></div>
-        <div class="sync-step"><strong class="num">02</strong><span>Skopiuj <strong>API Read Access Token</strong> (lub ustaw zmienną środowiskową <code>TMDB_TOKEN</code>).</span></div>
-        <div class="sync-step"><strong class="num">03</strong><span>Wybierz platformy i uruchom synchronizację — katalog zaktualizuje się w tle.</span></div>
-      </div>
+      <h2 id="sync-modal-title">Synchronizuj katalog</h2>
 
       <form id="sync-form" class="sync-form">
         <div>
-          <label class="field-label" for="tmdb-token-input">
-            TMDB API Read Access Token
-            <span class="field-hint" id="env-token-hint"></span>
+          <label
+            class="field-label"
+            for="tmdb-token-input"
+            title="Darmowy klucz API Read Access Token wygenerujesz na themoviedb.org w sekcji Ustawienia > API"
+          >
+            Token API z TMDB
           </label>
           <input type="password" id="tmdb-token-input" placeholder="eyJhbGciOiJIUzI1NiJ9..." autocomplete="off" />
         </div>
 
         <div class="sync-options-grid">
           <div>
-            <span class="field-label">Platformy w Polsce</span>
+            <span class="field-label">Platformy</span>
             <div class="checkbox-cols" id="sync-provider-checks"></div>
           </div>
           <div>
             <span class="field-label">Dostępność</span>
             <div class="checkbox-list" id="sync-mon-checks">
-              <label class="check-item"><input type="checkbox" value="flatrate" checked /> Abonament</label>
-              <label class="check-item"><input type="checkbox" value="free" checked /> Darmowe / z reklamami</label>
-              <label class="check-item"><input type="checkbox" value="rent" checked /> Wypożyczenie</label>
-              <label class="check-item"><input type="checkbox" value="buy" checked /> Kupno</label>
+              <label class="check-item"><input type="checkbox" value="flatrate" checked /> <span>Abonament</span></label>
+              <label class="check-item"><input type="checkbox" value="free" checked /> <span>Darmowe</span></label>
+              <label class="check-item"><input type="checkbox" value="rent" checked /> <span>Wypożycz</span></label>
+              <label class="check-item"><input type="checkbox" value="buy" checked /> <span>Kup</span></label>
             </div>
-            <label class="field-label" for="sync-max-pages" style="margin-top:12px;">Limit stron (opcjonalnie)</label>
-            <input type="number" id="sync-max-pages" min="1" max="500" placeholder="Puste = pełny katalog" />
-            <label class="check-item" style="margin-top:10px;">
-              <input type="checkbox" id="sync-include-imdb" checked /> Połącz z ocenami IMDb
+            <label class="check-item sync-imdb-toggle">
+              <input type="checkbox" id="sync-include-imdb" checked />
+              <span>Pobierz oceny IMDb</span>
             </label>
           </div>
         </div>
@@ -304,19 +312,38 @@
         <div class="sync-error hidden" id="sync-error"></div>
 
         <div class="sync-footer">
-          <span class="muted" style="font-size:12px;">Dane VOD: TMDB / JustWatch · użytek prywatny</span>
-          <button type="submit" class="btn-gold" id="btn-run-sync">Uruchom synchronizację</button>
+          <button type="submit" class="btn-primary" id="btn-run-sync">Synchronizuj katalog</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- TOAST -->
-  <div class="toast hidden" id="toast">
-    <span id="toast-msg"></span>
-    <button class="toast-undo hidden" id="toast-undo" type="button">Cofnij</button>
+  <div class="modal-backdrop hidden" id="pair-tv-modal" role="dialog" aria-modal="true" aria-labelledby="pair-tv-title">
+    <div class="pair-sheet">
+      <button class="modal-close" id="btn-close-pair-tv" type="button" aria-label="Zamknij okno">
+        <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+      <h2 id="pair-tv-title">Połącz telewizor</h2>
+      <form id="pair-tv-form" class="sync-form">
+        <div>
+          <label class="field-label" for="pair-tv-input">Kod z ekranu telewizora</label>
+          <input type="text" id="pair-tv-input" placeholder="ABC-123" autocomplete="off" maxlength="9" required />
+        </div>
+        <div class="sync-error hidden" id="pair-tv-error"></div>
+        <div class="sync-footer">
+          <button type="submit" class="btn-primary" id="btn-approve-tv">Zatwierdź kod</button>
+        </div>
+      </form>
+    </div>
   </div>
 
-  <script src="/static/app.js" defer></script>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button class="text-btn hidden" id="toast-undo" type="button">Cofnij</button>
+  </div>
+
+  <script src="/static/app.js?v=6" defer></script>
 </body>
 </html>

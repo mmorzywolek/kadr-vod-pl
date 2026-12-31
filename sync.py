@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 import httpx
 
-from db import get_conn, init_db, set_meta, utc_now_iso
+from db import get_conn, init_db, set_meta, store_recs, utc_now_iso
 from providers import PL_PROVIDERS, resolve_tmdb_provider_ids
 
 TMDB_BASE = "https://api.themoviedb.org/3"
@@ -158,7 +158,7 @@ async def fetch_movie_details(
                 f"{TMDB_BASE}/movie/{tmdb_id}",
                 {
                     "language": "pl-PL",
-                    "append_to_response": "credits,keywords,external_ids",
+                    "append_to_response": "credits,keywords,external_ids,recommendations",
                 },
             )
         except Exception:
@@ -230,7 +230,45 @@ async def enrich_single_movie(tmdb_token: str, tmdb_id: int, db_path: Path | Non
                     tmdb_id,
                 ),
             )
+            recs_block = det.get("recommendations") or {}
+            store_recs(conn, tmdb_id, recs_block.get("results") or [], now)
     return True
+
+
+async def fetch_recommendations(
+    tmdb_token: str,
+    tmdb_ids: list[int],
+    db_path: Path | None = None,
+) -> int:
+    """Fetch TMDB "viewers also liked" lists for the given movies and store them as graph edges."""
+    if not tmdb_token or not tmdb_ids:
+        return 0
+    sem = asyncio.Semaphore(8)
+
+    async def fetch_one(tid: int) -> tuple[int, list[dict[str, Any]] | None]:
+        async with sem:
+            try:
+                data = await _fetch_json(
+                    client,
+                    f"{TMDB_BASE}/movie/{tid}/recommendations",
+                    {"language": "pl-PL", "page": 1},
+                )
+                return tid, data.get("results") or []
+            except Exception:
+                return tid, None
+
+    async with httpx.AsyncClient(headers=_make_headers(tmdb_token), timeout=20.0) as client:
+        results = await asyncio.gather(*(fetch_one(t) for t in tmdb_ids))
+
+    now = utc_now_iso()
+    stored = 0
+    with get_conn(db_path) as conn:
+        for tid, items in results:
+            if items is None:
+                continue
+            store_recs(conn, tid, items, now)
+            stored += 1
+    return stored
 
 
 async def load_imdb_ratings(
@@ -503,6 +541,8 @@ async def run_sync(
                                 tid,
                             ),
                         )
+                        recs_block = det.get("recommendations") or {}
+                        store_recs(conn, tid, recs_block.get("results") or [], now)
                 enriched += len(chunk)
                 pct = int(55 + 35 * (enriched / len(to_enrich)))
                 emit(

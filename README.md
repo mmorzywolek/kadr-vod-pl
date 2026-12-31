@@ -6,7 +6,7 @@ Osobista aplikacja lokalna do odkrywania nieobejrzanych filmów na **14 polskich
 ## Co potrafi?
 - **Pełna synchronizacja katalogu PL** z darmowego API TMDB (`watch_region=PL`) + automatyczne łączenie z oficjalną bazą ocen **IMDb** (`title.ratings.tsv.gz`).
 - **Start od zera — Szybka kalibracja (`1–5` / `Spacja`)**: przeklikaj najgłośniejsze tytuły w 2 minuty, żeby ukryć obejrzane i od razu skalibrować profil gustu.
-- **Recommender klastrowy z uzasadnieniem**: poleca na podstawie Twoich ulubionych filmów z podaniem konkretnego powodu (*„Bo polubiłeś: …”*) i dywersyfikacją MMR.
+- **Rekomendacje z uzasadnieniem**: polecenia powstają z filmów oznaczonych jako *Świetny* (minimum 3). Łączą graf TMDB *„widzowie, którzy lubią X, oglądają też Y”* z profilem gustu (reżyser, motywy, klimat, obsada, gatunek). *Obejrzany*, *Ukryj* i *Na później* tylko usuwają film z listy, a *Słaby* odsuwa podobne tytuły. Graf jest pobierany, gdy dostępny jest token TMDB (synchronizacja albo zmienna `TMDB_TOKEN`).
 - **Discovery bez szumu**: zakładki *Dla Ciebie*, *Ukryte perełki*, *Top nieobejrzane*, *Krótkie (≤ 105 min)*, *Nowości* + wyszukiwanie po klimacie (*„mroczny kryminał”*, *„kameralny”*, *„plot twist”*).
 - **Elastyczne filtrowanie**: wybierasz platformy oraz typ dostępności (*Wszystkie / Abonament / Darmowe / Wypożycz / Kup*).
 

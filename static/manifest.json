@@ -1,0 +1,9 @@
+{
+  "name": "Kadr",
+  "short_name": "Kadr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0c0e",
+  "theme_color": "#0c0c0e",
+  "lang": "pl"
+}

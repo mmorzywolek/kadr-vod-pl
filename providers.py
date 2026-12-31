@@ -87,7 +87,7 @@ PL_PROVIDERS: tuple[ProviderSpec, ...] = (
     ),
     ProviderSpec(
         slug="apple_tv",
-        label="Apple TV / TV+",
+        label="Apple TV",
         short_label="Apple TV",
         default_flatrate_ids=(350,),
         flatrate_match_names=("apple tv+", "apple tv plus", "apple tv"),
@@ -126,7 +126,7 @@ PL_PROVIDERS: tuple[ProviderSpec, ...] = (
     ),
     ProviderSpec(
         slug="canal_plus",
-        label="CANAL+ / Premiery",
+        label="CANAL+",
         short_label="CANAL+",
         default_flatrate_ids=(2101,),
         flatrate_match_names=("canal+",),
@@ -191,7 +191,7 @@ PL_PROVIDERS: tuple[ProviderSpec, ...] = (
     ),
     ProviderSpec(
         slug="arte",
-        label="Arte (Darmowe)",
+        label="Arte",
         short_label="Arte",
         default_flatrate_ids=(),
         flatrate_match_names=(),
