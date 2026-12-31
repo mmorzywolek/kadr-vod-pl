@@ -188,6 +188,7 @@ class SyncPayload(BaseModel):
     )
     max_pages: int | None = Field(default=None, ge=1, le=500)
     include_imdb: bool = True
+    include_tv: bool = True
 
 
 def _parse_csv_param(raw: str | None) -> list[str] | None:
@@ -375,6 +376,7 @@ def api_meta(request: Request) -> dict[str, Any]:
         "last_sync": last_sync,
         "has_env_token": bool(os.environ.get("TMDB_TOKEN", "").strip()),
         "total_active": total_active,
+        "media_types": stats.get("media_types", {"movie": total_active, "tv": 0}),
         "unwatched_active": max(0, total_active - watched_active),
         "min_loved": MIN_LOVED,
         "has_graph_token": bool(state.active_token()),
@@ -410,6 +412,7 @@ def api_discover(
     preset: str = Query(default="for_you"),
     providers: str | None = Query(default=None),
     monetizations: str | None = Query(default=None),
+    media_type: str | None = Query(default=None),
     genre: str | None = Query(default=None),
     min_rating: float | None = Query(default=None),
     max_runtime: int | None = Query(default=None),
@@ -426,6 +429,7 @@ def api_discover(
         preset=preset,
         providers=_parse_csv_param(providers),
         monetizations=_parse_csv_param(monetizations),
+        media_type=media_type or None,
         genre=genre or None,
         min_rating=min_rating,
         max_runtime=max_runtime,
@@ -444,6 +448,7 @@ def api_triage(
     request: Request,
     providers: str | None = Query(default=None),
     monetizations: str | None = Query(default=None),
+    media_type: str | None = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
 ) -> dict[str, Any]:
     user = request.state.user
@@ -451,6 +456,7 @@ def api_triage(
     items = engine.triage_queue(
         providers=_parse_csv_param(providers),
         monetizations=_parse_csv_param(monetizations),
+        media_type=media_type or None,
         limit=limit,
         user_interactions=_user_interactions(user["id"]),
     )
@@ -578,6 +584,7 @@ async def api_sync_start(payload: SyncPayload, request: Request) -> dict[str, An
                 monetization_types=payload.monetizations,
                 max_pages_per_provider=payload.max_pages,
                 include_imdb=payload.include_imdb,
+                include_tv=payload.include_tv,
                 progress=on_progress,
             )
             state.invalidate()

@@ -1,13 +1,14 @@
 const STATUS_LABELS = {
   loved: 'Świetny',
-  watched_ok: 'Obejrzany',
+  watched_ok: 'Średni',
   disliked: 'Słaby',
-  hidden: 'Ukryty',
+  hidden: 'Nie interesuje',
   watchlist: 'Na później',
 };
 
 const VALID_VIEWS = new Set(['discover', 'triage', 'watchlist', 'history']);
 const VALID_PRESETS = new Set(['for_you', 'hidden_gems', 'top_unwatched', 'short_tonight', 'new_arrivals']);
+const VALID_MEDIA = new Set(['all', 'movie', 'tv']);
 const VALID_MON = new Set(['all', 'flatrate', 'free', 'rent', 'buy']);
 const VALID_HSTATUS = new Set(['all', 'loved', 'watched_ok', 'disliked', 'hidden']);
 
@@ -19,11 +20,13 @@ const ICONS = {
   bookmark: '<svg class="icon" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
   undo: '<svg class="icon" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
   skip: '<svg class="icon" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>',
+  play: '<svg class="icon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
 };
 
 const appState = {
   view: 'discover',
   preset: 'for_you',
+  mediaType: 'all',
   selectedProviders: new Set(),
   monetization: 'all',
   genre: '',
@@ -34,6 +37,7 @@ const appState = {
   meta: null,
   triageQueue: [],
   triageIndex: 0,
+  triageMilestonePaused: false,
   lastUndo: null,
   toastTimer: null,
   syncPollTimer: null,
@@ -42,8 +46,12 @@ const appState = {
   googleEnabled: false,
   signupAllowed: true,
   tvMode: false,
+  tvFiltersOpen: false,
+  tvSearchOpen: false,
   tvCodePollTimer: null,
   lastFocusBeforeModal: null,
+  discoverItemsById: new Map(),
+  spotlightId: null,
   discoverOffset: 0,
   discoverHasMore: false,
 };
@@ -64,6 +72,21 @@ function fmtRating(val) {
   return Number.isFinite(n) && n > 0 ? n.toFixed(1) : '';
 }
 
+function fmtDuration(movie, detailed = false) {
+  if (movie.media_type === 'tv') {
+    const parts = [];
+    if (movie.seasons_count) {
+      const s = Number(movie.seasons_count);
+      parts.push(s === 1 ? '1 sezon' : `${s} sez.`);
+    }
+    if (detailed && movie.runtime) {
+      parts.push(`${movie.runtime} min/odc.`);
+    }
+    return parts.join(' ');
+  }
+  return movie.runtime ? `${movie.runtime} min` : '';
+}
+
 function readStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
@@ -71,6 +94,9 @@ function readStateFromUrl() {
 
   const preset = params.get('preset');
   if (VALID_PRESETS.has(preset)) appState.preset = preset;
+
+  const mt = params.get('type');
+  if (VALID_MEDIA.has(mt)) appState.mediaType = mt;
 
   const provs = params.get('providers');
   appState.selectedProviders = new Set(
@@ -93,6 +119,7 @@ function syncUrlState() {
   const params = new URLSearchParams();
   if (appState.view !== 'discover') params.set('view', appState.view);
   if (appState.preset !== 'for_you') params.set('preset', appState.preset);
+  if (appState.mediaType !== 'all') params.set('type', appState.mediaType);
   if (appState.selectedProviders.size > 0) {
     params.set('providers', Array.from(appState.selectedProviders).join(','));
   }
@@ -113,8 +140,18 @@ function applyControlsFromState() {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${appState.view}`));
   $$('.preset-tab').forEach((t) => t.classList.toggle('active', t.dataset.preset === appState.preset));
 
+  $('#media-type-group')
+    .querySelectorAll('.seg-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
+
   $('#vibe-input').value = appState.query;
   $('#btn-clear-search').classList.toggle('hidden', !appState.query);
+  if (appState.query) {
+    appState.tvSearchOpen = true;
+  }
+  $('#search-inline-box').classList.toggle('tv-open', appState.tvSearchOpen);
+  $('#toolbar-filters').classList.toggle('tv-open', appState.tvFiltersOpen);
+  $('#btn-toggle-filters')?.classList.toggle('active', appState.tvFiltersOpen);
 
   $('#monetization-group')
     .querySelectorAll('.seg-btn')
@@ -134,15 +171,17 @@ function applyControlsFromState() {
 }
 
 function posterMarkup(movie, size = 'w342', eager = false) {
+  const typeTag = movie.media_type === 'tv' ? '<span class="poster-type-tag">Serial</span>' : '';
   if (movie.poster_path) {
     const loadAttrs = eager
       ? 'fetchpriority="high" decoding="async"'
       : 'loading="lazy" decoding="async"';
-    return `<img class="poster-img" src="https://image.tmdb.org/t/p/${size}${esc(movie.poster_path)}" alt="${esc(movie.title_pl)}" ${loadAttrs} />`;
+    return `${typeTag}<img class="poster-img" src="https://image.tmdb.org/t/p/${size}${esc(movie.poster_path)}" alt="${esc(movie.title_pl)}" ${loadAttrs} />`;
   }
-  const genreLabel = (movie.genres && movie.genres[0]) || '';
+  const genreLabel = (movie.genres && movie.genres[0]) || (movie.media_type === 'tv' ? 'Serial' : '');
   const yearLabel = movie.release_year || '';
   return `
+    ${typeTag}
     <div class="poster-art">
       <div class="poster-art-meta">
         <span>${esc(genreLabel)}</span>
@@ -257,6 +296,7 @@ async function loadMeta() {
   renderProviderPopover(meta.providers);
   renderGenreOptions(meta.genres);
   renderSyncModalOptions(meta);
+  updateTriageProgress();
 }
 
 function updateProviderTriggerLabel() {
@@ -349,14 +389,15 @@ function renderSyncModalOptions(meta) {
 }
 
 function updateResetButton() {
-  const hasAny =
+  const hasFilters =
     appState.selectedProviders.size > 0 ||
     appState.monetization !== 'all' ||
     Boolean(appState.genre) ||
     Boolean(appState.minRating) ||
-    Boolean(appState.maxRuntime) ||
-    Boolean(appState.query);
+    Boolean(appState.maxRuntime);
+  const hasAny = hasFilters || Boolean(appState.query) || appState.mediaType !== 'all';
   $('#btn-reset-filters').classList.toggle('hidden', !hasAny);
+  $('#filters-active-dot')?.classList.toggle('hidden', !hasFilters);
 }
 
 function metaSpansHtml(movie, includeVotes = false) {
@@ -372,10 +413,61 @@ function metaSpansHtml(movie, includeVotes = false) {
   if (movie.release_year) {
     parts.push(`<span>${esc(movie.release_year)}</span>`);
   }
-  if (movie.runtime) {
-    parts.push(`<span>${esc(movie.runtime)} min</span>`);
+  const dur = fmtDuration(movie, includeVotes);
+  if (dur) {
+    parts.push(`<span>${esc(dur)}</span>`);
   }
   return parts.join('');
+}
+
+/* PRIME VIDEO-STYLE TV SPOTLIGHT HERO */
+function updateTvSpotlight(movie) {
+  const box = $('#tv-spotlight');
+  if (!box) return;
+  if (!appState.tvMode || appState.view !== 'discover' || !movie) {
+    box.classList.add('hidden');
+    appState.spotlightId = null;
+    return;
+  }
+  if (appState.spotlightId === movie.tmdb_id && !box.classList.contains('hidden')) {
+    return;
+  }
+  appState.spotlightId = movie.tmdb_id;
+  box.classList.remove('hidden');
+
+  const imgPath = movie.backdrop_path || movie.poster_path || '';
+  const imgSize = movie.backdrop_path ? 'w1280' : 'w500';
+  const bgStyle = imgPath
+    ? `background-image:url('https://image.tmdb.org/t/p/${imgSize}${esc(imgPath)}')`
+    : '';
+
+  const collapsed = collapseOfferBadges(movie.provider_links);
+  const provNames = collapsed.slice(0, 4).map((o) => o.short_label);
+  const extraCount = collapsed.length > 4 ? ` +${collapsed.length - 4}` : '';
+  const provText = provNames.length ? `Dostępne: ${provNames.join(', ')}${extraCount}` : '';
+  const reason = (movie.reasons && movie.reasons[0]) || '';
+  const genresText = (movie.genres || []).slice(0, 3).join(', ');
+
+  box.innerHTML = `
+    <div class="tv-spotlight-inner">
+      <div class="tv-spotlight-bg" style="${bgStyle}"></div>
+      <div class="tv-spotlight-content">
+        <div class="spotlight-head">
+          <h2 class="spotlight-title">${esc(movie.title_pl)}</h2>
+          ${movie.media_type === 'tv' ? '<span class="type-tag">Serial</span>' : ''}
+        </div>
+        <div class="meta-row">
+          ${metaSpansHtml(movie, false)}
+          ${genresText ? `<span>${esc(genresText)}</span>` : ''}
+        </div>
+        <p class="spotlight-overview">${esc(movie.overview_pl || 'Naciśnij OK, aby zobaczyć opis, obsadę i dostępne platformy.')}</p>
+        <div class="spotlight-foot">
+          ${provText ? `<span class="spotlight-providers">${esc(provText)}</span>` : ''}
+          ${reason ? `<span class="spotlight-reason">${esc(reason)}</span>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function buildFilmItem(movie, mode = 'discover', eager = false) {
@@ -387,16 +479,16 @@ function buildFilmItem(movie, mode = 'discover', eager = false) {
       ? `
       <div class="poster-dock">
         <button class="dock-btn ${curStatus === 'loved' ? 'active-status' : ''}" data-act="loved" type="button" title="Świetny">${ICONS.heart}</button>
-        <button class="dock-btn ${curStatus === 'watched_ok' ? 'active-status' : ''}" data-act="watched_ok" type="button" title="Obejrzany">${ICONS.check}</button>
+        <button class="dock-btn ${curStatus === 'watched_ok' ? 'active-status' : ''}" data-act="watched_ok" type="button" title="Średni">${ICONS.check}</button>
         <button class="dock-btn ${curStatus === 'disliked' ? 'active-status' : ''}" data-act="disliked" type="button" title="Słaby">${ICONS.thumbDown}</button>
         <button class="dock-btn" data-act="clear" type="button" title="Przywróć do katalogu">${ICONS.undo}</button>
       </div>`
       : `
       <div class="poster-dock">
         <button class="dock-btn ${curStatus === 'loved' ? 'active-status' : ''}" data-act="loved" type="button" title="Świetny">${ICONS.heart}</button>
-        <button class="dock-btn ${curStatus === 'watched_ok' ? 'active-status' : ''}" data-act="watched_ok" type="button" title="Obejrzany">${ICONS.check}</button>
+        <button class="dock-btn ${curStatus === 'watched_ok' ? 'active-status' : ''}" data-act="watched_ok" type="button" title="Średni">${ICONS.check}</button>
         <button class="dock-btn ${curStatus === 'disliked' ? 'active-status' : ''}" data-act="disliked" type="button" title="Słaby">${ICONS.thumbDown}</button>
-        <button class="dock-btn ${curStatus === 'hidden' ? 'active-status' : ''}" data-act="hidden" type="button" title="Ukryj">${ICONS.eyeOff}</button>
+        <button class="dock-btn ${curStatus === 'hidden' ? 'active-status' : ''}" data-act="hidden" type="button" title="Nie interesuje">${ICONS.eyeOff}</button>
         <button class="dock-btn ${curStatus === 'watchlist' ? 'active-status' : ''}" data-act="watchlist" type="button" title="Na później">${ICONS.bookmark}</button>
       </div>`;
 
@@ -417,6 +509,13 @@ function buildFilmItem(movie, mode = 'discover', eager = false) {
       ${mode === 'history' && curStatus ? `<div class="film-status-label">${esc(STATUS_LABELS[curStatus] || curStatus)}</div>` : ''}
     </div>
   `;
+
+  if (mode === 'discover') {
+    el.addEventListener('focus', () => updateTvSpotlight(movie));
+    el.addEventListener('mouseenter', () => {
+      if (appState.tvMode) updateTvSpotlight(movie);
+    });
+  }
 
   el.addEventListener('click', (ev) => {
     if (ev.target.closest('[data-offer-link]') || ev.target.closest('.dock-btn')) return;
@@ -470,7 +569,7 @@ async function clearInteraction(tmdbId, title, prevStatus = null) {
   showToast(`Przywrócono: ${title}`, prevStatus ? { tmdbId, prevStatus } : null);
 }
 
-const PAGE_SIZE = 36;
+const PAGE_SIZE = 42;
 
 async function loadDiscover(append = false) {
   const grid = $('#movie-grid');
@@ -479,14 +578,18 @@ async function loadDiscover(append = false) {
 
   if (!append) {
     appState.discoverOffset = 0;
+    appState.discoverItemsById.clear();
     loadMoreWrap.classList.add('hidden');
-    renderGridSkeleton(grid);
+    renderGridSkeleton(grid, 14);
   } else {
     loadMoreBtn.disabled = true;
   }
 
   const params = new URLSearchParams();
   params.set('preset', appState.preset);
+  if (appState.mediaType !== 'all') {
+    params.set('media_type', appState.mediaType);
+  }
   if (appState.selectedProviders.size > 0) {
     params.set('providers', Array.from(appState.selectedProviders).join(','));
   }
@@ -508,12 +611,13 @@ async function loadDiscover(append = false) {
   }
 
   if (data.needs_calibration) {
+    updateTvSpotlight(null);
     loadMoreWrap.classList.add('hidden');
     const remaining = data.min_loved - data.loved_count;
     grid.innerHTML = `
       <div class="empty-state">
-        <h3>Oznacz ${remaining === 1 ? 'jeszcze 1 film' : `jeszcze ${remaining} filmy`} jako świetne</h3>
-        <p>Polecenia powstają na podstawie filmów, które uwielbiasz. Masz ${data.loved_count} z ${data.min_loved}.</p>
+        <h3>Zaznacz ${remaining === 1 ? 'jeszcze 1 tytuł' : `jeszcze ${remaining} tytuły`} jako świetne</h3>
+        <p>Polecenia powstają na podstawie tytułów, które lubisz. Masz ${data.loved_count} z ${data.min_loved}.</p>
         <button class="btn-primary" id="btn-start-calibration" type="button">Rozpocznij kalibrację</button>
       </div>
     `;
@@ -522,11 +626,12 @@ async function loadDiscover(append = false) {
   }
 
   if (!append && !data.items.length) {
+    updateTvSpotlight(null);
     loadMoreWrap.classList.add('hidden');
     grid.innerHTML = `
       <div class="empty-state">
-        <h3>Brak pasujących filmów</h3>
-        <p>Zmień wybrane filtry, aby zobaczyć dostępne tytuły.</p>
+        <h3>Brak pasujących tytułów</h3>
+        <p>Zmień wybrane filtry, aby zobaczyć dostępne filmy i seriale.</p>
         <button class="btn-primary" id="btn-empty-reset" type="button">Wyczyść filtry</button>
       </div>
     `;
@@ -535,19 +640,50 @@ async function loadDiscover(append = false) {
   }
 
   const frag = document.createDocumentFragment();
-  data.items.forEach((m, i) => frag.appendChild(buildFilmItem(m, 'discover', !append && i < 10)));
+  data.items.forEach((m, i) => {
+    appState.discoverItemsById.set(m.tmdb_id, m);
+    frag.appendChild(buildFilmItem(m, 'discover', !append && i < 12));
+  });
   grid.appendChild(frag);
+
+  if (!append && data.items.length > 0) {
+    updateTvSpotlight(data.items[0]);
+  }
 
   appState.discoverOffset += data.items.length;
   appState.discoverHasMore = Boolean(data.has_more);
   loadMoreWrap.classList.toggle('hidden', !appState.discoverHasMore);
 }
 
-/* KALIBRACJA */
+/* KALIBRACJA (JASNY POSTEP + ZATRZYMANIE PO 3/3) */
+function updateTriageProgress() {
+  const loved = appState.meta?.interactions.loved ?? 0;
+  const minLoved = appState.meta?.min_loved ?? 3;
+  const pct = Math.min(100, Math.round((loved / Math.max(minLoved, 1)) * 100));
+  const label = $('#triage-progress-label');
+  const fill = $('#triage-progress-fill');
+  const finishBtn = $('#btn-finish-triage');
+  if (!label || !fill) return;
+
+  if (loved < minLoved) {
+    label.textContent = `Oznacz ${minLoved} świetne tytuły: ${loved} / ${minLoved}`;
+    finishBtn?.classList.add('hidden');
+  } else {
+    label.textContent = `Profil gotowy (${loved} ulubionych) — możesz zakończyć w dowolnym momencie`;
+    finishBtn?.classList.remove('hidden');
+  }
+  fill.style.width = `${pct}%`;
+}
+
 async function loadTriage() {
+  appState.triageMilestonePaused = false;
+  updateTriageProgress();
   const params = new URLSearchParams();
   if (appState.selectedProviders.size > 0) {
     params.set('providers', Array.from(appState.selectedProviders).join(','));
+  }
+  if (appState.mediaType !== 'all') {
+    params.set('media_type', appState.mediaType);
   }
   params.set('limit', '40');
   const data = await apiJson(`/api/triage?${params.toString()}`);
@@ -556,58 +692,100 @@ async function loadTriage() {
   renderTriageCard();
 }
 
+function renderTriageMilestone() {
+  const stage = $('#triage-stage');
+  const controls = $('#triage-controls');
+  const loved = appState.meta?.interactions.loved ?? 3;
+  controls.classList.add('hidden');
+  stage.innerHTML = `
+    <div class="triage-milestone">
+      <h2>Profil gustu jest gotowy</h2>
+      <p>Masz już ${loved} świetne tytuły. Zakładka Dla Ciebie została odblokowana i dopasowana do Twojego gustu.</p>
+      <div class="triage-milestone-actions">
+        <button class="btn-primary" id="btn-milestone-go" type="button">Zobacz polecenia Dla Ciebie</button>
+        <button class="btn-ghost" id="btn-milestone-more" type="button">Oceń jeszcze kilka tytułów</button>
+      </div>
+    </div>
+  `;
+  const goBtn = $('#btn-milestone-go');
+  goBtn?.addEventListener('click', () => switchView('discover', 'for_you'));
+  $('#btn-milestone-more')?.addEventListener('click', () => {
+    appState.triageMilestonePaused = false;
+    renderTriageCard();
+  });
+  goBtn?.focus();
+}
+
 function renderTriageCard() {
   const stage = $('#triage-stage');
   const controls = $('#triage-controls');
-  const movie = appState.triageQueue[appState.triageIndex];
+  updateTriageProgress();
 
+  if (appState.triageMilestonePaused) {
+    renderTriageMilestone();
+    return;
+  }
+
+  const movie = appState.triageQueue[appState.triageIndex];
   if (!movie) {
     controls.classList.add('hidden');
     stage.innerHTML = `
-      <div class="empty-state">
-        <h3>Kalibracja zakończona</h3>
+      <div class="triage-milestone">
+        <h2>Kalibracja zakończona</h2>
         <p>Twoje oceny zostały uwzględnione w rekomendacjach.</p>
-        <button class="btn-primary" id="btn-go-for-you" type="button">Przejdź do katalogu</button>
+        <div class="triage-milestone-actions">
+          <button class="btn-primary" id="btn-go-for-you" type="button">Przejdź do katalogu</button>
+        </div>
       </div>
     `;
-    $('#btn-go-for-you')?.addEventListener('click', () => switchView('discover', 'for_you'));
+    const btn = $('#btn-go-for-you');
+    btn?.addEventListener('click', () => switchView('discover', 'for_you'));
+    btn?.focus();
     return;
   }
 
   controls.classList.remove('hidden');
+  const creditLabel = movie.media_type === 'tv' ? 'Twórcy' : 'Reżyseria';
   stage.innerHTML = `
     <div class="triage-card">
       <div class="triage-poster">${posterMarkup(movie, 'w500', true)}</div>
       <div>
         <div class="meta-row">
-          ${metaSpansHtml(movie)}
+          ${metaSpansHtml(movie, true)}
           ${(movie.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join('')}
         </div>
         <h2 class="triage-title">${esc(movie.title_pl)}</h2>
         ${movie.original_title && movie.original_title !== movie.title_pl ? `<div class="triage-orig">${esc(movie.original_title)}</div>` : ''}
         <div class="triage-credits">
-          ${movie.director ? `<div>Reżyseria: ${esc(movie.director)}</div>` : ''}
+          ${movie.director ? `<div>${creditLabel}: ${esc(movie.director)}</div>` : ''}
           ${movie.cast?.length ? `<div>Obsada: ${esc(movie.cast.slice(0, 3).join(', '))}</div>` : ''}
         </div>
         <p class="triage-overview">${esc(movie.overview_pl || 'Brak opisu po polsku.')}</p>
-        <div class="film-offers">${offerChipsHtml(movie.provider_links, 5)}</div>
       </div>
     </div>
   `;
 }
 
 async function handleTriageAction(action) {
+  if (appState.triageMilestonePaused) return;
   const movie = appState.triageQueue[appState.triageIndex];
   if (!movie) return;
+
+  const lovedBefore = appState.meta?.interactions.loved ?? 0;
+  const minLoved = appState.meta?.min_loved ?? 3;
+
   if (action !== 'skip') {
-    const lovedBefore = appState.meta?.interactions.loved ?? 0;
     await setInteraction(movie.tmdb_id, action, movie.title_pl, null);
-    const minLoved = appState.meta?.min_loved ?? 3;
-    if (action === 'loved' && lovedBefore < minLoved && appState.meta.interactions.loved >= minLoved) {
-      showToast('Polecenia w zakładce Dla Ciebie są gotowe');
-    }
   }
   appState.triageIndex += 1;
+
+  const lovedAfter = appState.meta?.interactions.loved ?? 0;
+  if (action === 'loved' && lovedBefore < minLoved && lovedAfter >= minLoved) {
+    appState.triageMilestonePaused = true;
+    renderTriageMilestone();
+    return;
+  }
+
   renderTriageCard();
 }
 
@@ -621,7 +799,7 @@ async function loadWatchlist() {
     grid.innerHTML = `
       <div class="empty-state">
         <h3>Lista jest pusta</h3>
-        <p>Zapisuj interesujące filmy z katalogu, aby mieć je pod ręką na wieczorny seans.</p>
+        <p>Zapisuj interesujące filmy i seriale z katalogu, aby mieć je pod ręką na wieczorny seans.</p>
         <button class="btn-primary" id="btn-wl-discover" type="button">Przeglądaj katalog</button>
       </div>
     `;
@@ -645,8 +823,8 @@ async function loadHistory() {
   if (!data.items.length) {
     grid.innerHTML = `
       <div class="empty-state">
-        <h3>Brak ocenionych filmów</h3>
-        <p>Oznacz obejrzane tytuły, aby ukryć je z katalogu i dopasować rekomendacje do swojego gustu.</p>
+        <h3>Brak ocenionych tytułów</h3>
+        <p>Oceń znane filmy i seriale, aby ukryć obejrzane i dopasować rekomendacje do swojego gustu.</p>
         <button class="btn-primary" id="btn-hist-calibrate" type="button">Rozpocznij kalibrację</button>
       </div>
     `;
@@ -658,20 +836,23 @@ async function loadHistory() {
   grid.appendChild(frag);
 }
 
-/* DETAIL MODAL */
+/* DETAIL MODAL — STREAMINGI I AKCJE OD RAZU WIDOCZNE BEZ PRZEWIJANIA */
 async function openDetail(tmdbId) {
   const data = await apiJson(`/api/movies/${tmdbId}`);
   const m = data.movie;
   const cur = m.interaction || '';
+  const isTv = m.media_type === 'tv';
 
   const bannerUrl = m.backdrop_path
     ? `https://image.tmdb.org/t/p/w1280${m.backdrop_path}`
     : '';
 
-  const linksHtml = (m.provider_links || [])
+  const providerLinks = m.provider_links || [];
+  const linksHtml = providerLinks
     .map(
-      (l) => `
-      <a class="watch-link" href="${esc(l.url)}" data-tv-url="${esc(l.tv_url || l.url)}" data-web-url="${esc(l.url)}" data-provider="${esc(l.slug)}" target="_blank" rel="noopener">
+      (l, i) => `
+      <a class="watch-link ${i === 0 ? 'primary-watch' : ''}" href="${esc(l.url)}" data-tv-url="${esc(l.tv_url || l.url)}" data-web-url="${esc(l.url)}" data-provider="${esc(l.slug)}" target="_blank" rel="noopener">
+        ${i === 0 ? ICONS.play : ''}
         <span>${esc(l.label)}</span>
         <small>${esc(l.monetization_label)}</small>
       </a>
@@ -680,8 +861,8 @@ async function openDetail(tmdbId) {
     .join('');
 
   const extLinks = [
-    m.imdb_url ? `<a class="watch-link" href="${esc(m.imdb_url)}" data-tv-url="${esc(m.imdb_url)}" data-web-url="${esc(m.imdb_url)}" data-provider="imdb" target="_blank" rel="noopener"><span>IMDb</span>${m.imdb_rating ? `<small>${esc(fmtRating(m.imdb_rating))}</small>` : ''}</a>` : '',
-    `<a class="watch-link" href="${esc(m.tmdb_url)}" data-tv-url="${esc(m.tmdb_url)}" data-web-url="${esc(m.tmdb_url)}" data-provider="tmdb" target="_blank" rel="noopener"><span>TMDB</span></a>`,
+    m.imdb_url ? `<a class="watch-link secondary-link" href="${esc(m.imdb_url)}" data-tv-url="${esc(m.imdb_url)}" data-web-url="${esc(m.imdb_url)}" data-provider="imdb" target="_blank" rel="noopener"><span>IMDb</span>${m.imdb_rating ? `<small>${esc(fmtRating(m.imdb_rating))}</small>` : ''}</a>` : '',
+    `<a class="watch-link secondary-link" href="${esc(m.tmdb_url)}" data-tv-url="${esc(m.tmdb_url)}" data-web-url="${esc(m.tmdb_url)}" data-provider="tmdb" target="_blank" rel="noopener"><span>TMDB</span></a>`,
   ].join('');
 
   const similarHtml = (data.similar || [])
@@ -699,40 +880,55 @@ async function openDetail(tmdbId) {
     )
     .join('');
 
+  const creditLabel = isTv ? 'Twórcy' : 'Reżyseria';
+
   $('#detail-content').innerHTML = `
-    ${bannerUrl ? `<div class="detail-banner" style="background-image:url('${esc(bannerUrl)}')"></div>` : ''}
-    <div class="detail-body ${bannerUrl ? 'has-banner' : ''}">
-      <div class="detail-top">
-        <div class="detail-poster">${posterMarkup(m, 'w500', true)}</div>
-        <div>
-          <div class="meta-row">${metaSpansHtml(m, true)}</div>
-          <h2 class="detail-title" id="detail-title">${esc(m.title_pl)}</h2>
-          ${m.original_title && m.original_title !== m.title_pl ? `<div class="triage-orig">${esc(m.original_title)}</div>` : ''}
-          <p class="triage-overview">${esc(m.overview_pl || 'Brak opisu po polsku.')}</p>
-          <div class="detail-credits">
-            ${m.director ? `<div><strong>Reżyseria:</strong> ${esc(m.director)}</div>` : ''}
-            ${m.cast?.length ? `<div><strong>Obsada:</strong> ${esc(m.cast.join(', '))}</div>` : ''}
-            ${m.genres?.length ? `<div><strong>Gatunki:</strong> ${esc(m.genres.join(', '))}</div>` : ''}
-          </div>
-          <div class="detail-links">${linksHtml}${extLinks}</div>
-          <div class="detail-actions">
-            <button class="detail-act-btn ${cur === 'loved' ? 'active' : ''}" data-dact="loved" type="button">${ICONS.heart}<span>Świetny</span></button>
-            <button class="detail-act-btn ${cur === 'watched_ok' ? 'active' : ''}" data-dact="watched_ok" type="button">${ICONS.check}<span>Obejrzany</span></button>
-            <button class="detail-act-btn ${cur === 'disliked' ? 'active' : ''}" data-dact="disliked" type="button">${ICONS.thumbDown}<span>Słaby</span></button>
-            <button class="detail-act-btn ${cur === 'hidden' ? 'active' : ''}" data-dact="hidden" type="button">${ICONS.eyeOff}<span>Ukryj</span></button>
-            <button class="detail-act-btn ${cur === 'watchlist' ? 'active' : ''}" data-dact="watchlist" type="button">${ICONS.bookmark}<span>Na później</span></button>
-            ${cur ? `<button class="detail-act-btn" data-dact="clear" type="button">${ICONS.undo}<span>Przywróć</span></button>` : ''}
+    <div class="detail-hero">
+      ${bannerUrl ? `<div class="detail-hero-bg" style="background-image:url('${esc(bannerUrl)}')"></div>` : ''}
+      <div class="detail-body">
+        <div class="detail-top">
+          <div class="detail-poster">${posterMarkup(m, 'w500', true)}</div>
+          <div>
+            <div class="meta-row">
+              ${metaSpansHtml(m, true)}
+              ${m.genres?.length ? `<span>${esc(m.genres.slice(0, 3).join(', '))}</span>` : ''}
+            </div>
+            <div class="detail-title-row">
+              <h2 class="detail-title" id="detail-title">${esc(m.title_pl)}</h2>
+              ${isTv ? '<span class="type-tag">Serial</span>' : ''}
+            </div>
+            ${m.original_title && m.original_title !== m.title_pl ? `<div class="triage-orig">${esc(m.original_title)}</div>` : ''}
+
+            <div class="detail-watch-block">
+              <span class="detail-section-label">${providerLinks.length ? 'Oglądaj na' : 'Więcej informacji'}</span>
+              <div class="detail-links">${linksHtml}${extLinks}</div>
+            </div>
+
+            <div class="detail-actions">
+              <button class="detail-act-btn ${cur === 'loved' ? 'active' : ''}" data-dact="loved" type="button" title="Podobał mi się — buduje polecenia">${ICONS.heart}<span>Świetny</span></button>
+              <button class="detail-act-btn ${cur === 'watched_ok' ? 'active' : ''}" data-dact="watched_ok" type="button" title="Obejrzany, bez szału">${ICONS.check}<span>Średni</span></button>
+              <button class="detail-act-btn ${cur === 'disliked' ? 'active' : ''}" data-dact="disliked" type="button" title="Nie podobał mi się — odsuwa podobne">${ICONS.thumbDown}<span>Słaby</span></button>
+              <button class="detail-act-btn ${cur === 'watchlist' ? 'active' : ''}" data-dact="watchlist" type="button" title="Zapisz na później">${ICONS.bookmark}<span>Na później</span></button>
+              <button class="detail-act-btn ${cur === 'hidden' ? 'active' : ''}" data-dact="hidden" type="button" title="Nie oglądałem i nie chcę oglądać">${ICONS.eyeOff}<span>Nie interesuje</span></button>
+              ${cur ? `<button class="detail-act-btn" data-dact="clear" type="button">${ICONS.undo}<span>Przywróć</span></button>` : ''}
+            </div>
+
+            <p class="detail-overview">${esc(m.overview_pl || 'Brak opisu po polsku.')}</p>
+            <div class="detail-credits">
+              ${m.director ? `<div><strong>${creditLabel}:</strong> ${esc(m.director)}</div>` : ''}
+              ${m.cast?.length ? `<div><strong>Obsada:</strong> ${esc(m.cast.slice(0, 6).join(', '))}</div>` : ''}
+            </div>
           </div>
         </div>
+        ${
+          similarHtml
+            ? `<div class="similar-section">
+                 <h3>Podobne w katalogu</h3>
+                 <div class="similar-grid">${similarHtml}</div>
+               </div>`
+            : ''
+        }
       </div>
-      ${
-        similarHtml
-          ? `<div class="similar-section">
-               <h3>Podobne w katalogu</h3>
-               <div class="similar-grid">${similarHtml}</div>
-             </div>`
-          : ''
-      }
     </div>
   `;
 
@@ -769,7 +965,8 @@ async function openDetail(tmdbId) {
     });
   });
 
-  openModal('#detail-modal', '#detail-content .detail-act-btn, #detail-content .watch-link, #btn-close-detail');
+  // Fokus od razu na pierwszy przycisk platformy streamingowej!
+  openModal('#detail-modal', '#detail-content .watch-link.primary-watch, #detail-content .watch-link, #detail-content .detail-act-btn, #btn-close-detail');
 }
 
 function openModal(sel, focusSelector = null) {
@@ -822,7 +1019,7 @@ async function pollSyncStatus() {
     await refreshActiveView();
     if (status.last_result) {
       showToast(
-        `Zsynchronizowano ${Number(status.last_result.total_unique_movies).toLocaleString('pl-PL')} filmów`
+        `Zsynchronizowano ${Number(status.last_result.total_unique_movies).toLocaleString('pl-PL')} tytułów`
       );
     }
   }
@@ -852,6 +1049,7 @@ async function switchView(viewName, presetOverride = null) {
 function resetAllFilters() {
   appState.selectedProviders.clear();
   appState.monetization = 'all';
+  appState.mediaType = 'all';
   appState.genre = '';
   appState.minRating = '';
   appState.maxRuntime = '';
@@ -865,12 +1063,48 @@ function resetAllFilters() {
 
 function bindEvents() {
   $('#brand-home').addEventListener('click', () => switchView('discover', 'for_you'));
+  $('#mobile-brand-home')?.addEventListener('click', () => switchView('discover', 'for_you'));
   $$('.nav-btn').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
+
+  $('#rail-search')?.addEventListener('click', async () => {
+    if (appState.view !== 'discover') {
+      await switchView('discover');
+    }
+    appState.tvSearchOpen = true;
+    $('#search-inline-box').classList.add('tv-open');
+    $('#vibe-input').focus();
+  });
+
+  $('#btn-toggle-filters')?.addEventListener('click', async () => {
+    if (appState.view !== 'discover') {
+      await switchView('discover');
+    }
+    appState.tvFiltersOpen = !appState.tvFiltersOpen;
+    $('#toolbar-filters').classList.toggle('tv-open', appState.tvFiltersOpen);
+    $('#btn-toggle-filters').classList.toggle('active', appState.tvFiltersOpen);
+    if (appState.tvFiltersOpen) {
+      $('#btn-provider-menu')?.focus();
+    }
+  });
+
+  $('#btn-finish-triage')?.addEventListener('click', () => switchView('discover', 'for_you'));
 
   $$('.preset-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       appState.preset = tab.dataset.preset;
       $$('.preset-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      syncUrlState();
+      loadDiscover();
+    });
+  });
+
+  $('#media-type-group').querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.mediaType = btn.dataset.media;
+      $('#media-type-group')
+        .querySelectorAll('.seg-btn')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      updateResetButton();
       syncUrlState();
       loadDiscover();
     });
@@ -971,27 +1205,8 @@ function bindEvents() {
       (e.key === 'Backspace' && !isInput);
 
     if (isBackKey) {
-      if (!$('#detail-modal').classList.contains('hidden')) {
+      if (window.kadrHandleBack()) {
         e.preventDefault();
-        closeModal('#detail-modal');
-        return;
-      }
-      if (!$('#sync-modal').classList.contains('hidden')) {
-        e.preventDefault();
-        closeModal('#sync-modal');
-        return;
-      }
-      if (!$('#pair-tv-modal').classList.contains('hidden')) {
-        e.preventDefault();
-        closeModal('#pair-tv-modal');
-        return;
-      }
-      if (!provPop.classList.contains('hidden')) {
-        e.preventDefault();
-        provPop.classList.add('hidden');
-        provBtn.setAttribute('aria-expanded', 'false');
-        provBtn.focus();
-        return;
       }
       return;
     }
@@ -1006,7 +1221,7 @@ function bindEvents() {
     }
 
     if (!$('#auth-screen').classList.contains('hidden')) return;
-    if (appState.view !== 'triage') return;
+    if (appState.view !== 'triage' || appState.triageMilestonePaused) return;
     if (isInput) return;
     if (!$('#detail-modal').classList.contains('hidden')) return;
     if (!$('#sync-modal').classList.contains('hidden')) return;
@@ -1016,8 +1231,7 @@ function bindEvents() {
       '1': 'loved',
       '2': 'watched_ok',
       '3': 'disliked',
-      '4': 'hidden',
-      '5': 'watchlist',
+      '4': 'watchlist',
     };
     const act = map[e.key] || (e.key === ' ' && !document.activeElement?.classList.contains('triage-btn') ? 'skip' : null);
     if (act) {
@@ -1165,6 +1379,7 @@ function bindEvents() {
       tmdb_token: $('#tmdb-token-input').value.trim(),
       providers,
       monetizations,
+      include_tv: $('#sync-include-tv')?.checked !== false,
       include_imdb: $('#sync-include-imdb').checked,
     };
 
@@ -1213,6 +1428,17 @@ window.kadrHandleBack = function kadrHandleBack() {
     $('#btn-provider-menu')?.focus();
     return true;
   }
+  if (appState.tvMode && appState.tvFiltersOpen) {
+    appState.tvFiltersOpen = false;
+    $('#toolbar-filters').classList.remove('tv-open');
+    $('#btn-toggle-filters')?.classList.remove('active');
+    return true;
+  }
+  if (appState.tvMode && appState.tvSearchOpen && !appState.query) {
+    appState.tvSearchOpen = false;
+    $('#search-inline-box').classList.remove('tv-open');
+    return true;
+  }
   if (appState.view !== 'discover') {
     switchView('discover');
     return true;
@@ -1235,11 +1461,18 @@ function detectTvDevice() {
 function setTvMode(enabled, persist = false) {
   appState.tvMode = Boolean(enabled);
   document.body.classList.toggle('tv-mode', appState.tvMode);
+  document.body.classList.toggle('native-tv-apk', Boolean(window.KadrTV));
   $('#btn-toggle-tv')?.classList.toggle('active', appState.tvMode);
   if (persist) {
     try {
       window.localStorage?.setItem('kadr_tv_mode', appState.tvMode ? '1' : '0');
     } catch (_) {}
+  }
+  if (appState.tvMode && appState.view === 'discover') {
+    const first = appState.discoverItemsById.values().next().value;
+    if (first) updateTvSpotlight(first);
+  } else {
+    updateTvSpotlight(null);
   }
 }
 
@@ -1262,8 +1495,9 @@ function getFocusableElements() {
     if (el.disabled) return false;
     if (el.closest('.hidden')) return false;
     if (el.closest('.view') && !el.closest('.view.active')) return false;
-    if (el.closest('.poster-dock') && appState.tvMode) return false;
     if (el.closest('.poster-dock')) return false;
+    // W trybie TV nie zatrzymujemy pilota na chipach platform w siatce — klikamy cala karte!
+    if (appState.tvMode && el.closest('.film-offers')) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   });
@@ -1275,9 +1509,24 @@ function moveSpatialFocus(key) {
 
   const active = document.activeElement;
   if (!active || !candidates.includes(active)) {
-    candidates[0].focus();
-    candidates[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const preferred = candidates.find((el) => el.classList.contains('film-item')) || candidates[0];
+    preferred.focus();
+    preferred.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     return true;
+  }
+
+  const inRail = Boolean(active.closest('.side-rail'));
+
+  // Płynne przejście w prawo z lewego paska prosto na główną zawartość
+  if (inRail && key === 'ArrowRight') {
+    const mainTarget =
+      candidates.find((el) => el.classList.contains('film-item')) ||
+      candidates.find((el) => !el.closest('.side-rail'));
+    if (mainTarget) {
+      mainTarget.focus();
+      mainTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      return true;
+    }
   }
 
   const from = active.getBoundingClientRect();
@@ -1289,6 +1538,11 @@ function moveSpatialFocus(key) {
 
   for (const el of candidates) {
     if (el === active) continue;
+    // Wewnątrz lewego paska poruszamy się tylko góra/dół po pasku
+    if (inRail && (key === 'ArrowUp' || key === 'ArrowDown') && !el.closest('.side-rail')) {
+      continue;
+    }
+
     const r = el.getBoundingClientRect();
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
@@ -1319,6 +1573,17 @@ function moveSpatialFocus(key) {
     if (score < bestScore) {
       bestScore = score;
       best = el;
+    }
+  }
+
+  // Jeśli na lewej krawędzi siatki/headera nie ma nic po lewej, wejdź do aktywnego przycisku w lewym pasku
+  if (!best && !inRail && key === 'ArrowLeft') {
+    const railTarget =
+      candidates.find((el) => el.closest('.side-rail') && el.classList.contains('active')) ||
+      candidates.find((el) => el.closest('.side-rail'));
+    if (railTarget) {
+      railTarget.focus();
+      return true;
     }
   }
 
@@ -1408,6 +1673,10 @@ async function enterApp() {
   applyControlsFromState();
   await Promise.all([loadMeta(), refreshActiveView()]);
   applyControlsFromState();
+  if (appState.tvMode && appState.view === 'discover') {
+    const firstCard = $('#movie-grid .film-item');
+    if (firstCard) firstCard.focus();
+  }
 }
 
 async function init() {

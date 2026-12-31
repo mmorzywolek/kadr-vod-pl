@@ -11,6 +11,21 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DEFAULT_DB_PATH = Path(os.environ.get("VOD_RADAR_DB", Path(__file__).parent / "catalog.db"))
+TV_ID_OFFSET = 100_000_000
+
+
+def encode_media_id(raw_id: int, media_type: str = "movie") -> int:
+    raw = int(raw_id)
+    if media_type == "tv":
+        return raw if raw >= TV_ID_OFFSET else TV_ID_OFFSET + raw
+    return raw
+
+
+def decode_media_id(tmdb_id: int, media_type: str | None = None) -> tuple[int, str]:
+    tid = int(tmdb_id)
+    if media_type == "tv" or tid >= TV_ID_OFFSET:
+        return (tid - TV_ID_OFFSET if tid >= TV_ID_OFFSET else tid), "tv"
+    return tid, "movie"
 
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
@@ -49,11 +64,16 @@ CREATE TABLE IF NOT EXISTS movies (
     popularity REAL DEFAULT 0.0,
     is_demo INTEGER DEFAULT 0,
     details_fetched INTEGER DEFAULT 0,
+    media_type TEXT NOT NULL DEFAULT 'movie',
+    tmdb_raw_id INTEGER,
+    seasons_count INTEGER,
+    episodes_count INTEGER,
     updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_movies_imdb_id ON movies(imdb_id);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(release_year);
+CREATE INDEX IF NOT EXISTS idx_movies_media_type ON movies(media_type);
 
 CREATE TABLE IF NOT EXISTS availability (
     tmdb_id INTEGER NOT NULL,
@@ -164,6 +184,21 @@ def _migrate_interactions_if_needed(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_movies_media_type(conn: sqlite3.Connection) -> None:
+    """Add TV series columns to existing movies table without touching existing data."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(movies)").fetchall()}
+    if not cols:
+        return
+    if "media_type" not in cols:
+        conn.execute("ALTER TABLE movies ADD COLUMN media_type TEXT NOT NULL DEFAULT 'movie'")
+    if "tmdb_raw_id" not in cols:
+        conn.execute("ALTER TABLE movies ADD COLUMN tmdb_raw_id INTEGER")
+    if "seasons_count" not in cols:
+        conn.execute("ALTER TABLE movies ADD COLUMN seasons_count INTEGER")
+    if "episodes_count" not in cols:
+        conn.execute("ALTER TABLE movies ADD COLUMN episodes_count INTEGER")
+
+
 def init_db(db_path: Path | None = None) -> None:
     with get_conn(db_path) as conn:
         # Check legacy interactions table BEFORE executescript tries to create an index on user_id
@@ -172,6 +207,11 @@ def init_db(db_path: Path | None = None) -> None:
         ).fetchone()
         if tbl:
             _migrate_interactions_if_needed(conn)
+        mtbl = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='movies'"
+        ).fetchone()
+        if mtbl:
+            _migrate_movies_media_type(conn)
         conn.executescript(SCHEMA_SQL)
 
 
@@ -404,8 +444,21 @@ def row_to_movie_dict(
     unique_providers = list(dict.fromkeys(o["provider"] for o in sorted_offers))
     unique_monetizations = list(dict.fromkeys(o["monetization"] for o in sorted_offers))
 
+    row_keys = set(row.keys())
+    media_type = (row["media_type"] if "media_type" in row_keys else "movie") or "movie"
+    raw_id_col = row["tmdb_raw_id"] if "tmdb_raw_id" in row_keys else None
+    raw_id, inferred_type = decode_media_id(int(row["tmdb_id"]), media_type)
+    if raw_id_col is not None:
+        raw_id = int(raw_id_col)
+    seasons_count = row["seasons_count"] if "seasons_count" in row_keys else None
+    episodes_count = row["episodes_count"] if "episodes_count" in row_keys else None
+
     return {
         "tmdb_id": row["tmdb_id"],
+        "tmdb_raw_id": raw_id,
+        "media_type": inferred_type,
+        "seasons_count": int(seasons_count) if seasons_count is not None else None,
+        "episodes_count": int(episodes_count) if episodes_count is not None else None,
         "imdb_id": row["imdb_id"],
         "title_pl": row["title_pl"],
         "original_title": row["original_title"],

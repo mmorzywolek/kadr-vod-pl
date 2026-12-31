@@ -204,6 +204,7 @@ class CatalogEngine:
         genres_count: dict[str, int] = {}
         providers_count: dict[str, int] = {p.slug: 0 for p in PL_PROVIDERS}
         monetization_count: dict[str, int] = {"flatrate": 0, "free": 0, "rent": 0, "buy": 0}
+        media_type_count: dict[str, int] = {"movie": 0, "tv": 0}
         active_indices: list[int] = []
         qual = np.zeros(len(self.movies), dtype=np.float32)
 
@@ -212,6 +213,8 @@ class CatalogEngine:
             if m.get("_anchor_only"):
                 continue
             active_indices.append(idx)
+            mt = m.get("media_type") or "movie"
+            media_type_count[mt] = media_type_count.get(mt, 0) + 1
             for g in m.get("genres") or []:
                 genres_count[g] = genres_count.get(g, 0) + 1
             for p in m.get("providers") or []:
@@ -244,6 +247,7 @@ class CatalogEngine:
             "genres": sorted(genres_count.keys(), key=lambda g: (-genres_count[g], g)),
             "providers_count": providers_count,
             "monetization_count": monetization_count,
+            "media_types": media_type_count,
         }
 
     def _build_taste_index(self) -> None:
@@ -434,7 +438,9 @@ class CatalogEngine:
                     }
                 )
         enriched["provider_links"] = links
-        enriched["tmdb_url"] = f"https://www.themoviedb.org/movie/{movie['tmdb_id']}?language=pl-PL"
+        raw_id = movie.get("tmdb_raw_id") or movie["tmdb_id"]
+        tmdb_kind = "tv" if movie.get("media_type") == "tv" else "movie"
+        enriched["tmdb_url"] = f"https://www.themoviedb.org/{tmdb_kind}/{raw_id}?language=pl-PL"
         if movie.get("imdb_id"):
             enriched["imdb_url"] = f"https://www.imdb.com/title/{movie['imdb_id']}/"
         else:
@@ -446,6 +452,7 @@ class CatalogEngine:
         movie: dict[str, Any],
         providers: set[str] | None = None,
         monetizations: set[str] | None = None,
+        media_type: str | None = None,
         genre: str | None = None,
         min_rating: float | None = None,
         max_runtime: int | None = None,
@@ -458,6 +465,9 @@ class CatalogEngine:
             return False
         if not include_interacted and interaction in ("loved", "watched_ok", "disliked", "hidden"):
             return False
+        if media_type and media_type != "all":
+            if (movie.get("media_type") or "movie") != media_type:
+                return False
         if providers or monetizations:
             offers = movie.get("offers") or [
                 {"provider": p, "monetization": "flatrate"}
@@ -491,6 +501,7 @@ class CatalogEngine:
         preset: str = "top_unwatched",
         providers: list[str] | None = None,
         monetizations: list[str] | None = None,
+        media_type: str | None = None,
         genre: str | None = None,
         min_rating: float | None = None,
         max_runtime: int | None = None,
@@ -510,6 +521,7 @@ class CatalogEngine:
             return self.recommend_for_user(
                 providers=providers,
                 monetizations=monetizations,
+                media_type=media_type,
                 genre=genre,
                 min_rating=min_rating,
                 max_runtime=max_runtime,
@@ -524,7 +536,7 @@ class CatalogEngine:
         mon_set = set(monetizations) if monetizations else None
         effective_max_runtime = max_runtime
         if preset == "short_tonight" and effective_max_runtime is None:
-            effective_max_runtime = 105
+            effective_max_runtime = 60 if media_type == "tv" else 105
 
         # Fast path: pre-sorted presets without search query (early exit after offset + limit + 1!)
         if not q_clean and preset in ("top_unwatched", "short_tonight", "new_arrivals"):
@@ -537,6 +549,7 @@ class CatalogEngine:
                     m,
                     providers=prov_set,
                     monetizations=mon_set,
+                    media_type=media_type,
                     genre=genre,
                     min_rating=min_rating,
                     max_runtime=effective_max_runtime,
@@ -571,6 +584,7 @@ class CatalogEngine:
                 m,
                 providers=prov_set,
                 monetizations=mon_set,
+                media_type=media_type,
                 genre=genre,
                 min_rating=min_rating,
                 max_runtime=effective_max_runtime,
@@ -669,6 +683,7 @@ class CatalogEngine:
         self,
         providers: list[str] | None = None,
         monetizations: list[str] | None = None,
+        media_type: str | None = None,
         genre: str | None = None,
         min_rating: float | None = None,
         max_runtime: int | None = None,
@@ -708,6 +723,7 @@ class CatalogEngine:
                 m,
                 providers=prov_set,
                 monetizations=mon_set,
+                media_type=media_type,
                 genre=genre,
                 min_rating=min_rating,
                 max_runtime=max_runtime,
@@ -889,10 +905,11 @@ class CatalogEngine:
         self,
         providers: list[str] | None = None,
         monetizations: list[str] | None = None,
+        media_type: str | None = None,
         limit: int = 30,
         user_interactions: dict[int, str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Return highest-visibility unwatched films for fast 2-minute calibration."""
+        """Return highest-visibility unwatched titles for fast calibration."""
         interactions = user_interactions or {}
         prov_set = set(providers) if providers else None
         mon_set = set(monetizations) if monetizations else None
@@ -905,6 +922,7 @@ class CatalogEngine:
                 m,
                 providers=prov_set,
                 monetizations=mon_set,
+                media_type=media_type,
                 include_interacted=False,
                 interaction=None,
             ):

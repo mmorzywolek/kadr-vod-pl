@@ -17,8 +17,8 @@ JUSTWATCH_GRAPHQL_URL = "https://apis.justwatch.com/graphql"
 CACHE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
 
 JW_QUERY = """
-query ($s: String!, $c: Country!) {
-  popularTitles(country: $c, first: 6, filter: {searchQuery: $s, objectTypes: [MOVIE]}) {
+query ($s: String!, $c: Country!, $types: [ObjectType!]) {
+  popularTitles(country: $c, first: 6, filter: {searchQuery: $s, objectTypes: $types}) {
     edges {
       node {
         content(country: $c, language: "pl") {
@@ -115,7 +115,7 @@ def _map_package_to_slug(technical_name: str, clear_name: str) -> str | None:
 def _pick_matching_node(
     edges: list[dict[str, Any]], movie: dict[str, Any]
 ) -> dict[str, Any] | None:
-    target_tmdb = str(movie.get("tmdb_id") or "")
+    target_tmdb = str(movie.get("tmdb_raw_id") or movie.get("tmdb_id") or "")
     target_imdb = (movie.get("imdb_id") or "").strip().lower()
     target_year = movie.get("release_year")
     target_titles = {
@@ -179,12 +179,13 @@ async def resolve_movie_deeplinks(
             search_terms.append(clean)
 
     matched_node: dict[str, Any] | None = None
+    jw_types = ["SHOW"] if movie.get("media_type") == "tv" else ["MOVIE"]
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
             for term in search_terms:
                 resp = await client.post(
                     JUSTWATCH_GRAPHQL_URL,
-                    json={"query": JW_QUERY, "variables": {"s": term, "c": "PL"}},
+                    json={"query": JW_QUERY, "variables": {"s": term, "c": "PL", "types": jw_types}},
                     headers={"User-Agent": "Mozilla/5.0"},
                 )
                 if resp.status_code != 200:
