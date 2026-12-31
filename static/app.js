@@ -1221,6 +1221,15 @@ async function switchView(viewName, presetOverride = null) {
     document.activeElement.blur();
   }
 
+  // Wyjście z ekranu Szukaj czyści zapytanie, żeby nie filtrowało pozostałych widoków
+  if (appState.view === 'search' && viewName !== 'search' && appState.query) {
+    clearTimeout(appState.searchDebounceTimer);
+    appState.query = '';
+    appState.tvSearchOpen = false;
+    const tvIn = $('#tv-search-input');
+    if (tvIn) tvIn.value = '';
+  }
+
   appState.view = viewName;
   if (presetOverride) {
     appState.preset = presetOverride;
