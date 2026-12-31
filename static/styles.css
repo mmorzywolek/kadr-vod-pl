@@ -1361,18 +1361,6 @@ kbd {
   color: var(--ink-secondary);
 }
 
-.search-media-group {
-  margin-top: 4px;
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-}
-
-.search-media-group .seg-btn {
-  text-align: center;
-  justify-content: center;
-}
-
 .search-right {
   min-width: 0;
   display: flex;

@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,500&family=Lato:ital,wght@0,400;0,700;1,400&display=swap" />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="auth-screen hidden" id="auth-screen">
@@ -293,7 +293,7 @@
                 type="search"
                 id="tv-search-input"
                 aria-label="Szukaj filmów i seriali"
-                placeholder="Tytuł, reżyser lub klimat"
+                placeholder="Tytuł, aktor, reżyser lub klimat"
                 autocomplete="off"
               />
             </div>
@@ -305,12 +305,6 @@
             </div>
 
             <div class="micro-kbd" id="micro-kbd" role="group" aria-label="Klawiatura ekranowa"></div>
-
-            <div class="seg-group media-type-group search-media-group" id="search-media-group" role="group" aria-label="Typ wyników">
-              <button class="seg-btn active" data-media="all" type="button">Wszystkie</button>
-              <button class="seg-btn" data-media="movie" type="button">Filmy</button>
-              <button class="seg-btn" data-media="tv" type="button">Seriale</button>
-            </div>
           </div>
 
           <div class="search-right">
@@ -493,6 +487,6 @@
     <button class="text-btn hidden" id="toast-undo" type="button">Cofnij</button>
   </div>
 
-  <script src="/static/app.js?v=9" defer></script>
+  <script src="/static/app.js?v=10" defer></script>
 </body>
 </html>

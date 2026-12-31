@@ -217,6 +217,7 @@ class CatalogEngine:
         self.order_by_rating: list[int] = []
         self.order_by_new: list[int] = []
         self.order_by_triage: list[int] = []
+        self.people_by_popularity: list[tuple[str, str, tuple[str, ...]]] = []
         self.quality_vec: np.ndarray = np.zeros(len(movies), dtype=np.float32)
         self.catalog_stats: dict[str, Any] = {}
         self._build_fast_indexes()
@@ -228,6 +229,8 @@ class CatalogEngine:
         providers_count: dict[str, int] = {p.slug: 0 for p in PL_PROVIDERS}
         monetization_count: dict[str, int] = {"flatrate": 0, "free": 0, "rent": 0, "buy": 0}
         media_type_count: dict[str, int] = {"movie": 0, "tv": 0}
+        people_scores: dict[str, float] = {}
+        people_labels: dict[str, str] = {}
         active_indices: list[int] = []
         qual = np.zeros(len(self.movies), dtype=np.float32)
 
@@ -246,6 +249,28 @@ class CatalogEngine:
             for mon in m.get("monetizations") or []:
                 if mon in monetization_count:
                     monetization_count[mon] += 1
+
+            vis = math.log1p(m.get("primary_votes", 0)) * 0.7 + math.log1p(m.get("popularity", 0.0)) * 0.3
+            director = m.get("director") or ""
+            if director:
+                for d in director.split(","):
+                    d_clean = d.strip()
+                    if len(d_clean) >= 3:
+                        d_key = _fold_pl(d_clean)
+                        people_scores[d_key] = people_scores.get(d_key, 0.0) + vis * 1.15
+                        people_labels.setdefault(d_key, d_clean)
+            for pos, actor in enumerate((m.get("cast") or [])[:6]):
+                a_clean = (actor or "").strip()
+                if len(a_clean) >= 3:
+                    a_key = _fold_pl(a_clean)
+                    w = 1.0 if pos < 3 else 0.5
+                    people_scores[a_key] = people_scores.get(a_key, 0.0) + vis * w
+                    people_labels.setdefault(a_key, a_clean)
+
+        self.people_by_popularity = [
+            (people_labels[k], k, tuple(k.split()))
+            for k, _ in sorted(people_scores.items(), key=lambda kv: kv[1], reverse=True)
+        ]
 
         self.quality_vec = qual
         self.order_by_rating = sorted(
@@ -931,7 +956,7 @@ class CatalogEngine:
         media_type: str | None = None,
         limit: int = 8,
     ) -> list[str]:
-        """Fast autocomplete suggestions (titles, directors, genres, moods) for the TV search screen."""
+        """Fast autocomplete suggestions (actors, directors, titles, genres, moods) for the TV search screen."""
         q_clean = (query or "").strip()
         if not q_clean:
             return DEFAULT_SEARCH_SUGGESTIONS[:limit]
@@ -951,17 +976,47 @@ class CatalogEngine:
             out.append(clean)
             return len(out) >= limit
 
-        # 1. Genres & curated vibe keywords matching prefix
+        # 1. Genres & curated vibe keywords matching prefix (max 2 so people & titles shine)
+        vibe_hits = 0
         for g in self.catalog_stats.get("genres") or []:
             if _fold_pl(g).startswith(q_fold):
                 if push(g):
                     return out
-        for vibe in DEFAULT_SEARCH_SUGGESTIONS + list(VIBE_SYNONYMS.keys()):
-            if _fold_pl(vibe).startswith(q_fold):
-                if push(vibe):
-                    return out
+                vibe_hits += 1
+                if vibe_hits >= 2:
+                    break
+        if vibe_hits < 2:
+            for vibe in DEFAULT_SEARCH_SUGGESTIONS + list(VIBE_SYNONYMS.keys()):
+                if _fold_pl(vibe).startswith(q_fold):
+                    if push(vibe):
+                        return out
+                    vibe_hits += 1
+                    if vibe_hits >= 2:
+                        break
 
-        # 2. Top-voted matching titles & directors (prefix first, then substring)
+        # 2. Popular actors & directors (full-name prefix first, then surname/word prefix)
+        person_prefix: list[str] = []
+        person_word: list[str] = []
+        for label, p_fold, p_words in self.people_by_popularity:
+            if p_fold.startswith(q_fold):
+                person_prefix.append(label)
+            elif any(w.startswith(q_fold) for w in p_words[1:]):
+                person_word.append(label)
+            if len(person_prefix) >= limit and len(person_word) >= limit:
+                break
+
+        person_cap = max(3, limit // 2)
+        added_people = 0
+        for name in person_prefix + person_word:
+            if added_people >= person_cap:
+                break
+            prev_len = len(out)
+            if push(name):
+                return out
+            if len(out) > prev_len:
+                added_people += 1
+
+        # 3. Top-voted matching titles (prefix first, then word-prefix / substring)
         sub_matches: list[str] = []
         checked = 0
         for idx in self.order_by_triage:
@@ -979,17 +1034,13 @@ class CatalogEngine:
             elif q_fold in t_fold or q_fold in o_fold:
                 if len(sub_matches) < limit:
                     sub_matches.append(title)
-            director = m.get("director") or ""
-            if director:
-                for d in director.split(","):
-                    d_clean = d.strip()
-                    d_fold = _fold_pl(d_clean)
-                    if d_fold.startswith(q_fold) or any(part.startswith(q_fold) for part in d_fold.split()):
-                        if push(d_clean):
-                            return out
-            if checked >= 3500 and len(out) + len(sub_matches) >= limit:
+            if checked >= 4000 and len(out) + len(sub_matches) >= limit:
                 break
 
+        # 4. Fill any remaining slots with additional matching people, then title substrings
+        for name in person_prefix + person_word:
+            if push(name):
+                return out
         for sm in sub_matches:
             if push(sm):
                 break

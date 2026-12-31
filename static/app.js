@@ -154,10 +154,6 @@ function applyControlsFromState() {
     .querySelectorAll('.seg-btn')
     .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
 
-  $('#search-media-group')
-    ?.querySelectorAll('.seg-btn')
-    .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
-
   $('#vibe-input').value = appState.query;
   const tvInput = $('#tv-search-input');
   if (tvInput && document.activeElement !== tvInput && tvInput.value.trim() !== appState.query) {
@@ -885,10 +881,6 @@ async function loadSearchView() {
   const seq = ++appState.searchRequestSeq;
   const q = appState.query;
 
-  $('#search-media-group')
-    ?.querySelectorAll('.seg-btn')
-    .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
-
   const tvInput = $('#tv-search-input');
   if (tvInput && document.activeElement !== tvInput && tvInput.value.trim() !== q) {
     tvInput.value = q;
@@ -899,16 +891,10 @@ async function loadSearchView() {
 
   const suggestParams = new URLSearchParams();
   suggestParams.set('query', q);
-  if (appState.mediaType !== 'all') {
-    suggestParams.set('media_type', appState.mediaType);
-  }
   suggestParams.set('limit', '8');
 
   const discoverParams = new URLSearchParams();
   discoverParams.set('preset', 'top_unwatched');
-  if (appState.mediaType !== 'all') {
-    discoverParams.set('media_type', appState.mediaType);
-  }
   if (q) {
     discoverParams.set('query', q);
     discoverParams.set('include_interacted', 'true');
@@ -1280,15 +1266,6 @@ function bindEvents() {
 
   $('#tv-search-input')?.addEventListener('input', (e) => {
     setSearchValue(e.target.value, false);
-  });
-
-  $('#search-media-group')?.querySelectorAll('.seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.mediaType = btn.dataset.media;
-      applyControlsFromState();
-      syncUrlState();
-      loadSearchView();
-    });
   });
 
   $('#btn-toggle-filters')?.addEventListener('click', async () => {
