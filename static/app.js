@@ -1032,7 +1032,44 @@ async function refreshActiveView() {
   else if (appState.view === 'history') await loadHistory();
 }
 
+function focusActiveViewMain() {
+  if (appState.view === 'discover') {
+    const target =
+      $('#movie-grid .film-item') ||
+      $('#btn-start-calibration') ||
+      $('#btn-empty-reset') ||
+      $('.preset-tab.active');
+    target?.focus();
+    return;
+  }
+  if (appState.view === 'triage') {
+    const target =
+      $('#btn-milestone-go') ||
+      $('#btn-go-for-you') ||
+      $('#triage-controls .triage-btn');
+    target?.focus();
+    return;
+  }
+  if (appState.view === 'watchlist') {
+    const target = $('#watchlist-grid .film-item') || $('#btn-wl-discover');
+    target?.focus();
+    return;
+  }
+  if (appState.view === 'history') {
+    const target =
+      $('#history-grid .film-item') ||
+      $('#btn-hist-calibrate') ||
+      $('#history-filter-group .seg-btn.active');
+    target?.focus();
+  }
+}
+
 async function switchView(viewName, presetOverride = null) {
+  const fromRail = Boolean(document.activeElement?.closest('.side-rail'));
+  if (fromRail && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+
   appState.view = viewName;
   if (presetOverride) {
     appState.preset = presetOverride;
@@ -1043,6 +1080,10 @@ async function switchView(viewName, presetOverride = null) {
     await Promise.all([loadMeta(), refreshActiveView()]);
   } else {
     await refreshActiveView();
+  }
+
+  if (fromRail || appState.tvMode) {
+    focusActiveViewMain();
   }
 }
 
@@ -1076,6 +1117,9 @@ function bindEvents() {
   });
 
   $('#btn-toggle-filters')?.addEventListener('click', async () => {
+    if (document.activeElement?.closest('.side-rail')) {
+      document.activeElement.blur();
+    }
     if (appState.view !== 'discover') {
       await switchView('discover');
     }
@@ -1084,6 +1128,8 @@ function bindEvents() {
     $('#btn-toggle-filters').classList.toggle('active', appState.tvFiltersOpen);
     if (appState.tvFiltersOpen) {
       $('#btn-provider-menu')?.focus();
+    } else if (appState.tvMode) {
+      focusActiveViewMain();
     }
   });
 
