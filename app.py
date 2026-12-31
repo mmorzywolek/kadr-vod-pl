@@ -59,7 +59,7 @@ from sync import enrich_single_movie, fetch_recommendations, run_sync
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="Kadr", version="2.0.0")
+app = FastAPI(title="Kadr", version="2.1.0")
 
 PUBLIC_API_PATHS = {
     "/api/auth/status",
