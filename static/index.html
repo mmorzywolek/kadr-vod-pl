@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,500&family=Lato:ital,wght@0,400;0,700;1,400&display=swap" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="auth-screen hidden" id="auth-screen">
@@ -73,7 +73,7 @@
         </button>
 
         <nav class="rail-nav" aria-label="Główna nawigacja">
-          <button class="rail-btn" id="rail-search" type="button" title="Szukaj tytułu, reżysera lub klimatu">
+          <button class="rail-btn nav-btn" data-view="search" id="nav-search" type="button" title="Szukaj tytułu, reżysera lub klimatu">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="11" cy="11" r="7.5"></circle>
               <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
@@ -175,6 +175,7 @@
       </button>
       <nav class="mobile-nav" aria-label="Nawigacja mobilna">
         <button class="mob-nav-btn nav-btn active" data-view="discover" type="button">Katalog</button>
+        <button class="mob-nav-btn nav-btn" data-view="search" type="button">Szukaj</button>
         <button class="mob-nav-btn nav-btn" data-view="triage" type="button">Kalibracja</button>
         <button class="mob-nav-btn nav-btn" data-view="watchlist" type="button">Na później</button>
         <button class="mob-nav-btn nav-btn" data-view="history" type="button">Historia</button>
@@ -275,6 +276,47 @@
           <div class="movie-grid" id="movie-grid"></div>
           <div class="load-more-wrap hidden" id="load-more-wrap">
             <button class="btn-ghost" id="btn-load-more" type="button">Pokaż więcej</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dedykowany ekran Szukaj (styl Prime Video: mikro klawiatura po lewej, podpowiedzi i wyniki po prawej) -->
+      <section id="view-search" class="view">
+        <div class="search-screen">
+          <div class="search-left">
+            <div class="search-display-box">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7.5"></circle>
+                <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+              </svg>
+              <input
+                type="search"
+                id="tv-search-input"
+                aria-label="Szukaj filmów i seriali"
+                placeholder="Tytuł, reżyser lub klimat"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="kbd-actions" role="group" aria-label="Akcje klawiatury">
+              <button class="kbd-key kbd-act" data-key=" " type="button">Spacja</button>
+              <button class="kbd-key kbd-act" data-key="BACKSPACE" type="button">Cofnij</button>
+              <button class="kbd-key kbd-act" data-key="CLEAR" type="button">Wyczyść</button>
+            </div>
+
+            <div class="micro-kbd" id="micro-kbd" role="group" aria-label="Klawiatura ekranowa"></div>
+
+            <div class="seg-group media-type-group search-media-group" id="search-media-group" role="group" aria-label="Typ wyników">
+              <button class="seg-btn active" data-media="all" type="button">Wszystkie</button>
+              <button class="seg-btn" data-media="movie" type="button">Filmy</button>
+              <button class="seg-btn" data-media="tv" type="button">Seriale</button>
+            </div>
+          </div>
+
+          <div class="search-right">
+            <div class="search-suggestions" id="search-suggestions" role="group" aria-label="Podpowiedzi wyszukiwania"></div>
+            <h2 class="search-results-heading" id="search-results-heading">Popularne tytuły</h2>
+            <div class="movie-grid search-grid" id="search-results-grid"></div>
           </div>
         </div>
       </section>
@@ -451,6 +493,6 @@
     <button class="text-btn hidden" id="toast-undo" type="button">Cofnij</button>
   </div>
 
-  <script src="/static/app.js?v=8" defer></script>
+  <script src="/static/app.js?v=9" defer></script>
 </body>
 </html>

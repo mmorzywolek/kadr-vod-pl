@@ -302,7 +302,9 @@ kbd {
 .triage-btn:focus-visible,
 .control-trigger:focus-visible,
 .filter-select:focus-visible,
-.modal-close:focus-visible {
+.modal-close:focus-visible,
+.kbd-key:focus-visible,
+.suggest-pill:focus-visible {
   outline: none;
   background: var(--ink);
   color: var(--bg);
@@ -1258,6 +1260,169 @@ kbd {
   width: 48%;
 }
 
+/* PRIME VIDEO-STYLE SEARCH VIEW (MICRO KEYBOARD LEFT + PILLS & RESULTS RIGHT) */
+.search-screen {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: 24px 28px 64px;
+  display: grid;
+  grid-template-columns: 312px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.search-left {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.search-display-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-display-box .icon {
+  position: absolute;
+  left: 12px;
+  width: 17px;
+  height: 17px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+#tv-search-input {
+  width: 100%;
+  height: 44px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-ui);
+  padding: 0 12px 0 38px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+  outline: none;
+}
+
+#tv-search-input::placeholder {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+#tv-search-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+.kbd-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.micro-kbd {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.kbd-key {
+  height: 40px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-ui);
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.1s ease;
+}
+
+.kbd-key:hover {
+  background: var(--bg-hover);
+  border-color: var(--hairline-strong);
+}
+
+.kbd-key:focus-visible {
+  transform: scale(1.06);
+  z-index: 2;
+}
+
+.kbd-act {
+  height: 36px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.search-media-group {
+  margin-top: 4px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.search-media-group .seg-btn {
+  text-align: center;
+  justify-content: center;
+}
+
+.search-right {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.search-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.suggest-pill {
+  height: 34px;
+  padding: 0 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.suggest-pill:hover {
+  background: var(--bg-hover);
+  border-color: var(--hairline-strong);
+}
+
+.search-results-heading {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-secondary);
+  line-height: 1.1;
+}
+
+.search-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 20px 14px;
+}
+
 /* KALIBRACJA (CLEAR PROGRESS + GROUPED CONTROLS) */
 .triage-wrap {
   max-width: 920px;
@@ -2053,6 +2218,33 @@ body.tv-mode .btn-ghost {
   padding: 0 15px;
 }
 
+body.tv-mode .search-screen {
+  padding: 20px 28px 56px;
+  grid-template-columns: 336px minmax(0, 1fr);
+  gap: 30px;
+}
+
+body.tv-mode .kbd-key {
+  height: 44px;
+  font-size: 17px;
+}
+
+body.tv-mode .kbd-act {
+  height: 38px;
+  font-size: 14px;
+}
+
+body.tv-mode .suggest-pill {
+  height: 38px;
+  font-size: 14.5px;
+  padding: 0 16px;
+}
+
+body.tv-mode .search-grid {
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 18px 14px;
+}
+
 body.tv-mode .triage-btn {
   height: 50px;
   font-size: 15.5px;
@@ -2080,9 +2272,19 @@ body.native-tv-apk #btn-open-pair-tv {
   .toolbar-filters,
   .catalog-wrap,
   .page-header,
-  .triage-wrap {
+  .triage-wrap,
+  .search-screen {
     padding-left: 16px;
     padding-right: 16px;
+  }
+
+  .search-screen {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .search-left {
+    position: static;
   }
 
   .triage-controls-wrap {

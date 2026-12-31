@@ -443,6 +443,17 @@ def api_discover(
     )
 
 
+@app.get("/api/search/suggest")
+def api_search_suggest(
+    query: str = Query(default=""),
+    media_type: str | None = Query(default=None),
+    limit: int = Query(default=8, ge=1, le=16),
+) -> dict[str, Any]:
+    engine = state.get_engine()
+    items = engine.suggest_queries(query=query, media_type=media_type or None, limit=limit)
+    return {"query": query, "suggestions": items}
+
+
 @app.get("/api/triage")
 def api_triage(
     request: Request,

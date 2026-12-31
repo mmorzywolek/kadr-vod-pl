@@ -13,6 +13,29 @@ from providers import MONETIZATION_LABELS, PL_PROVIDERS, PROVIDER_BY_SLUG
 
 TOKEN_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9]{2,}")
 
+_PL_FOLD_TABLE = str.maketrans(
+    "ąćęłńóśźżĄĆĘŁŃÓŚŹŻōūéèêáàâíìîúùûüöäñç",
+    "acelnoszzacelnoszzoueeeaaaiiiuuuooanc",
+)
+
+
+def _fold_pl(text: str) -> str:
+    return (text or "").lower().translate(_PL_FOLD_TABLE)
+
+
+DEFAULT_SEARCH_SUGGESTIONS: list[str] = [
+    "mroczny kryminał",
+    "plot twist",
+    "sci-fi",
+    "kameralny",
+    "komedia",
+    "polski",
+    "Christopher Nolan",
+    "Denis Villeneuve",
+    "satyra",
+    "wojenny",
+]
+
 STOP_WORDS = {
     # Polish
     "i", "w", "z", "na", "do", "od", "po", "za", "o", "ze", "się", "sie", "nie",
@@ -611,17 +634,18 @@ class CatalogEngine:
         if q_clean:
             q_vec = self._vectorize_query(q_clean)
             q_lower = q_clean.lower()
+            q_folded = _fold_pl(q_clean)
             all_sims = (self.matrix @ q_vec) if (q_vec is not None and self.matrix.shape[0] > 0) else None
-            words = [w for w in TOKEN_RE.findall(q_lower) if w not in STOP_WORDS]
+            words = [w for w in TOKEN_RE.findall(q_folded) if w not in STOP_WORDS]
             scored: list[tuple[float, int, float]] = []
             for idx, m in candidates:
                 sem = float(all_sims[idx]) if all_sims is not None else 0.0
                 lex = 0.0
-                title_hay = f"{m['title_pl']} {m['original_title']} {m['director']} {' '.join(m['cast'])}".lower()
-                meta_hay = f"{m['overview_pl']} {' '.join(m['genres'])} {' '.join(m['keywords'])} {' '.join(m['moods'])}".lower()
-                if q_lower in title_hay:
+                title_hay = _fold_pl(f"{m['title_pl']} {m['original_title']} {m['director']} {' '.join(m['cast'])}")
+                meta_hay = _fold_pl(f"{m['overview_pl']} {' '.join(m['genres'])} {' '.join(m['keywords'])} {' '.join(m['moods'])}")
+                if q_folded in title_hay:
                     lex += 0.95
-                elif q_lower in meta_hay:
+                elif q_folded in meta_hay:
                     lex += 0.45
                 elif words:
                     hits = sum(1 for w in words if w in title_hay or w in meta_hay)
@@ -632,7 +656,7 @@ class CatalogEngine:
                     quality_norm = float(self.quality_vec[idx])
                     rank_score = (
                         (1.2 + relevance)
-                        if q_lower in title_hay
+                        if q_folded in title_hay
                         else (0.64 * relevance + 0.36 * quality_norm)
                     )
                     scored.append((rank_score, idx, relevance))
@@ -899,6 +923,76 @@ class CatalogEngine:
             traits = self._shared_traits(anchor, m)
             item["reasons"] = [f"Wspólne: {', '.join(traits)}"] if traits else []
             out.append(item)
+        return out
+
+    def suggest_queries(
+        self,
+        query: str = "",
+        media_type: str | None = None,
+        limit: int = 8,
+    ) -> list[str]:
+        """Fast autocomplete suggestions (titles, directors, genres, moods) for the TV search screen."""
+        q_clean = (query or "").strip()
+        if not q_clean:
+            return DEFAULT_SEARCH_SUGGESTIONS[:limit]
+
+        q_fold = _fold_pl(q_clean)
+        out: list[str] = []
+        seen: set[str] = {q_fold}
+
+        def push(label: str) -> bool:
+            clean = (label or "").strip()
+            if not clean:
+                return False
+            key = _fold_pl(clean)
+            if key in seen:
+                return False
+            seen.add(key)
+            out.append(clean)
+            return len(out) >= limit
+
+        # 1. Genres & curated vibe keywords matching prefix
+        for g in self.catalog_stats.get("genres") or []:
+            if _fold_pl(g).startswith(q_fold):
+                if push(g):
+                    return out
+        for vibe in DEFAULT_SEARCH_SUGGESTIONS + list(VIBE_SYNONYMS.keys()):
+            if _fold_pl(vibe).startswith(q_fold):
+                if push(vibe):
+                    return out
+
+        # 2. Top-voted matching titles & directors (prefix first, then substring)
+        sub_matches: list[str] = []
+        checked = 0
+        for idx in self.order_by_triage:
+            m = self.movies[idx]
+            if media_type and media_type != "all" and (m.get("media_type") or "movie") != media_type:
+                continue
+            checked += 1
+            title = m.get("title_pl") or ""
+            orig = m.get("original_title") or ""
+            t_fold = _fold_pl(title)
+            o_fold = _fold_pl(orig)
+            if t_fold.startswith(q_fold) or o_fold.startswith(q_fold):
+                if push(title):
+                    return out
+            elif q_fold in t_fold or q_fold in o_fold:
+                if len(sub_matches) < limit:
+                    sub_matches.append(title)
+            director = m.get("director") or ""
+            if director:
+                for d in director.split(","):
+                    d_clean = d.strip()
+                    d_fold = _fold_pl(d_clean)
+                    if d_fold.startswith(q_fold) or any(part.startswith(q_fold) for part in d_fold.split()):
+                        if push(d_clean):
+                            return out
+            if checked >= 3500 and len(out) + len(sub_matches) >= limit:
+                break
+
+        for sm in sub_matches:
+            if push(sm):
+                break
         return out
 
     def triage_queue(

@@ -6,7 +6,15 @@ const STATUS_LABELS = {
   watchlist: 'Na później',
 };
 
-const VALID_VIEWS = new Set(['discover', 'triage', 'watchlist', 'history']);
+const VALID_VIEWS = new Set(['discover', 'search', 'triage', 'watchlist', 'history']);
+const MICRO_KBD_KEYS = [
+  'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l',
+  'm', 'n', 'o', 'p', 'q', 'r',
+  's', 't', 'u', 'v', 'w', 'x',
+  'y', 'z', '1', '2', '3', '4',
+  '5', '6', '7', '8', '9', '0',
+];
 const VALID_PRESETS = new Set(['for_you', 'hidden_gems', 'top_unwatched', 'short_tonight', 'new_arrivals']);
 const VALID_MEDIA = new Set(['all', 'movie', 'tv']);
 const VALID_MON = new Set(['all', 'flatrate', 'free', 'rent', 'buy']);
@@ -54,6 +62,8 @@ const appState = {
   spotlightId: null,
   discoverOffset: 0,
   discoverHasMore: false,
+  searchDebounceTimer: null,
+  searchRequestSeq: 0,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -144,7 +154,15 @@ function applyControlsFromState() {
     .querySelectorAll('.seg-btn')
     .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
 
+  $('#search-media-group')
+    ?.querySelectorAll('.seg-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
+
   $('#vibe-input').value = appState.query;
+  const tvInput = $('#tv-search-input');
+  if (tvInput && document.activeElement !== tvInput && tvInput.value.trim() !== appState.query) {
+    tvInput.value = appState.query;
+  }
   $('#btn-clear-search').classList.toggle('hidden', !appState.query);
   if (appState.query) {
     appState.tvSearchOpen = true;
@@ -789,6 +807,145 @@ async function handleTriageAction(action) {
   renderTriageCard();
 }
 
+/* DEDYKOWANY EKRAN SZUKAJ (PRIME VIDEO: MIKRO KLAWIATURA + PIGUŁKI + WYNIKI) */
+function renderMicroKeyboard() {
+  const grid = $('#micro-kbd');
+  if (!grid || grid.children.length) return;
+  grid.innerHTML = MICRO_KBD_KEYS.map(
+    (ch) => `<button class="kbd-key" data-key="${ch}" type="button">${ch}</button>`
+  ).join('');
+}
+
+function setSearchValue(rawVal, immediate = false) {
+  const cleanRaw = String(rawVal || '').slice(0, 64);
+  const trimmed = cleanRaw.trim();
+  const tvInput = $('#tv-search-input');
+  if (tvInput && tvInput.value !== cleanRaw) {
+    tvInput.value = cleanRaw;
+  }
+  $('#vibe-input').value = trimmed;
+  $('#btn-clear-search').classList.toggle('hidden', !trimmed);
+  appState.query = trimmed;
+  updateResetButton();
+  syncUrlState();
+
+  clearTimeout(appState.searchDebounceTimer);
+  if (appState.view !== 'search') return;
+  if (immediate) {
+    loadSearchView();
+  } else {
+    appState.searchDebounceTimer = setTimeout(loadSearchView, 140);
+  }
+}
+
+function handleMicroKey(key) {
+  const tvInput = $('#tv-search-input');
+  const cur = tvInput ? tvInput.value : appState.query;
+  let next = cur;
+  if (key === 'BACKSPACE') {
+    next = cur.slice(0, -1);
+  } else if (key === 'CLEAR') {
+    next = '';
+  } else if (key === ' ') {
+    if (cur && !cur.endsWith(' ')) {
+      next = `${cur} `;
+    }
+  } else {
+    next = `${cur}${key}`;
+  }
+  if (next === cur) return;
+  setSearchValue(next, key === 'CLEAR');
+}
+
+function renderSearchSuggestions(suggestions) {
+  const box = $('#search-suggestions');
+  if (!box) return;
+  const currentNorm = appState.query.toLowerCase();
+  box.innerHTML = (suggestions || [])
+    .map((label) => {
+      const isActive = label.toLowerCase() === currentNorm;
+      return `<button class="suggest-pill ${isActive ? 'active' : ''}" data-suggest="${esc(label)}" type="button">${esc(label)}</button>`;
+    })
+    .join('');
+
+  box.querySelectorAll('.suggest-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const val = pill.dataset.suggest || '';
+      setSearchValue(val, true);
+    });
+  });
+}
+
+async function loadSearchView() {
+  renderMicroKeyboard();
+  const grid = $('#search-results-grid');
+  const heading = $('#search-results-heading');
+  if (!grid || !heading) return;
+
+  const seq = ++appState.searchRequestSeq;
+  const q = appState.query;
+
+  $('#search-media-group')
+    ?.querySelectorAll('.seg-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.media === appState.mediaType));
+
+  const tvInput = $('#tv-search-input');
+  if (tvInput && document.activeElement !== tvInput && tvInput.value.trim() !== q) {
+    tvInput.value = q;
+  }
+
+  heading.textContent = q ? `Wyniki dla „${q}”` : 'Popularne tytuły';
+  renderGridSkeleton(grid, 10);
+
+  const suggestParams = new URLSearchParams();
+  suggestParams.set('query', q);
+  if (appState.mediaType !== 'all') {
+    suggestParams.set('media_type', appState.mediaType);
+  }
+  suggestParams.set('limit', '8');
+
+  const discoverParams = new URLSearchParams();
+  discoverParams.set('preset', 'top_unwatched');
+  if (appState.mediaType !== 'all') {
+    discoverParams.set('media_type', appState.mediaType);
+  }
+  if (q) {
+    discoverParams.set('query', q);
+    discoverParams.set('include_interacted', 'true');
+  }
+  discoverParams.set('limit', '24');
+
+  const [suggestData, resultsData] = await Promise.all([
+    apiJson(`/api/search/suggest?${suggestParams.toString()}`),
+    apiJson(`/api/discover?${discoverParams.toString()}`),
+  ]);
+
+  if (seq !== appState.searchRequestSeq) return;
+
+  renderSearchSuggestions(suggestData.suggestions || []);
+
+  grid.innerHTML = '';
+  const items = resultsData.items || [];
+  if (!items.length) {
+    grid.innerHTML = `
+      <div class="empty-state">
+        <h3>Brak wyników dla „${esc(q)}”</h3>
+        <p>Spróbuj wpisać fragment tytułu, nazwisko reżysera lub wybierz jedną z podpowiedzi powyżej.</p>
+        <button class="btn-primary" id="btn-search-clear-empty" type="button">Wyczyść wyszukiwanie</button>
+      </div>
+    `;
+    $('#btn-search-clear-empty')?.addEventListener('click', () => {
+      setSearchValue('', true);
+      focusActiveViewMain();
+    });
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  items.forEach((m, i) => frag.appendChild(buildFilmItem(m, 'search', i < 10)));
+  grid.appendChild(frag);
+}
+
 /* WATCHLIST & HISTORY */
 async function loadWatchlist() {
   const grid = $('#watchlist-grid');
@@ -1027,6 +1184,7 @@ async function pollSyncStatus() {
 
 async function refreshActiveView() {
   if (appState.view === 'discover') await loadDiscover();
+  else if (appState.view === 'search') await loadSearchView();
   else if (appState.view === 'triage') await loadTriage();
   else if (appState.view === 'watchlist') await loadWatchlist();
   else if (appState.view === 'history') await loadHistory();
@@ -1039,6 +1197,13 @@ function focusActiveViewMain() {
       $('#btn-start-calibration') ||
       $('#btn-empty-reset') ||
       $('.preset-tab.active');
+    target?.focus();
+    return;
+  }
+  if (appState.view === 'search') {
+    const target = appState.tvMode
+      ? $('#micro-kbd .kbd-key') || $('#search-suggestions .suggest-pill')
+      : $('#tv-search-input') || $('#micro-kbd .kbd-key');
     target?.focus();
     return;
   }
@@ -1107,13 +1272,23 @@ function bindEvents() {
   $('#mobile-brand-home')?.addEventListener('click', () => switchView('discover', 'for_you'));
   $$('.nav-btn').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
-  $('#rail-search')?.addEventListener('click', async () => {
-    if (appState.view !== 'discover') {
-      await switchView('discover');
-    }
-    appState.tvSearchOpen = true;
-    $('#search-inline-box').classList.add('tv-open');
-    $('#vibe-input').focus();
+  $('.search-left')?.addEventListener('click', (e) => {
+    const keyBtn = e.target.closest('.kbd-key[data-key]');
+    if (!keyBtn) return;
+    handleMicroKey(keyBtn.dataset.key);
+  });
+
+  $('#tv-search-input')?.addEventListener('input', (e) => {
+    setSearchValue(e.target.value, false);
+  });
+
+  $('#search-media-group')?.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.mediaType = btn.dataset.media;
+      applyControlsFromState();
+      syncUrlState();
+      loadSearchView();
+    });
   });
 
   $('#btn-toggle-filters')?.addEventListener('click', async () => {
@@ -1147,10 +1322,7 @@ function bindEvents() {
   $('#media-type-group').querySelectorAll('.seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.mediaType = btn.dataset.media;
-      $('#media-type-group')
-        .querySelectorAll('.seg-btn')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      updateResetButton();
+      applyControlsFromState();
       syncUrlState();
       loadDiscover();
     });
@@ -1485,6 +1657,13 @@ window.kadrHandleBack = function kadrHandleBack() {
     $('#search-inline-box').classList.remove('tv-open');
     return true;
   }
+  if (appState.view === 'search' && document.activeElement?.closest('.search-right')) {
+    const kbdFirst = $('#micro-kbd .kbd-key');
+    if (kbdFirst) {
+      kbdFirst.focus();
+      return true;
+    }
+  }
   if (appState.view !== 'discover') {
     switchView('discover');
     return true;
@@ -1509,6 +1688,10 @@ function setTvMode(enabled, persist = false) {
   document.body.classList.toggle('tv-mode', appState.tvMode);
   document.body.classList.toggle('native-tv-apk', Boolean(window.KadrTV));
   $('#btn-toggle-tv')?.classList.toggle('active', appState.tvMode);
+  const tvInput = $('#tv-search-input');
+  if (tvInput) {
+    tvInput.readOnly = appState.tvMode;
+  }
   if (persist) {
     try {
       window.localStorage?.setItem('kadr_tv_mode', appState.tvMode ? '1' : '0');
@@ -1544,6 +1727,8 @@ function getFocusableElements() {
     if (el.closest('.poster-dock')) return false;
     // W trybie TV nie zatrzymujemy pilota na chipach platform w siatce — klikamy cala karte!
     if (appState.tvMode && el.closest('.film-offers')) return false;
+    // W trybie TV pole wyszukiwania jest podglądem dla mikro klawiatury (bez wyskakującej klawiatury Androida)
+    if (appState.tvMode && el.id === 'tv-search-input') return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   });
@@ -1566,8 +1751,11 @@ function moveSpatialFocus(key) {
   // Płynne przejście w prawo z lewego paska prosto na główną zawartość
   if (inRail && key === 'ArrowRight') {
     const mainTarget =
-      candidates.find((el) => el.classList.contains('film-item')) ||
-      candidates.find((el) => !el.closest('.side-rail'));
+      appState.view === 'search'
+        ? candidates.find((el) => el.closest('#micro-kbd')) ||
+          candidates.find((el) => !el.closest('.side-rail'))
+        : candidates.find((el) => el.classList.contains('film-item')) ||
+          candidates.find((el) => !el.closest('.side-rail'));
     if (mainTarget) {
       mainTarget.focus();
       mainTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
@@ -1719,9 +1907,8 @@ async function enterApp() {
   applyControlsFromState();
   await Promise.all([loadMeta(), refreshActiveView()]);
   applyControlsFromState();
-  if (appState.tvMode && appState.view === 'discover') {
-    const firstCard = $('#movie-grid .film-item');
-    if (firstCard) firstCard.focus();
+  if (appState.tvMode) {
+    focusActiveViewMain();
   }
 }
 
@@ -1736,6 +1923,7 @@ async function init() {
 
   readStateFromUrl();
   hydrateStaticIcons();
+  renderMicroKeyboard();
   setTvMode(detectTvDevice(), false);
   bindEvents();
 
