@@ -84,9 +84,9 @@ def build_android_tv_intent(
         return f"intent://pl.cda.tv/start#Intent;scheme=cdapltv;package={pkg};end"
 
     if slug == "tvp_vod":
-        if "vod.tvp.pl" in host and path and path != "/" and not path.startswith("/szukaj"):
-            deeplink_path = path if path.startswith("/deeplink") else f"/deeplink{path}"
-            return f"intent://vod.tvp.pl{deeplink_path}#Intent;scheme=https;package={pkg};end"
+        # TVP VOD Android TV app only intercepts /deeplink for its internal SDK and does not
+        # navigate to arbitrary movie pages from external VIEW intents, so open the TV app cleanly
+        # via /deeplink root (which also triggers the title toast/clipboard hint in MainActivity).
         return f"intent://vod.tvp.pl/deeplink#Intent;scheme=https;package={pkg};end"
 
     if slug == "canal_plus":
@@ -177,6 +177,7 @@ def _map_package_to_slug(technical_name: str, clear_name: str) -> str | None:
         "canalplus": "canal_plus",
         "premierycanalplus": "canal_plus",
         "player": "player",
+        "playerpl": "player",
         "polsatboxgo": "polsat_box_go",
         "cdapremium": "cda_premium",
         "rakutentv": "rakuten_tv",
