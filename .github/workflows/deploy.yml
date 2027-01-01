@@ -1,0 +1,80 @@
+name: Deploy Kadr to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync files to server (rsync)
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+        run: |
+          rsync -rlptz --delete --stats \
+            --no-owner --no-group --chown=kadr:kadr \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.gitignore' \
+            --exclude='.env' \
+            --exclude='.venv/' \
+            --exclude='__pycache__/' \
+            --exclude='*.pyc' \
+            --exclude='*.db' \
+            --exclude='*.db-wal' \
+            --exclude='*.db-shm' \
+            --exclude='.imdb_ratings_cache.tsv.gz' \
+            --exclude='*.bak' \
+            --exclude='static/*.apk' \
+            --exclude='static/*.apk.idsig' \
+            -e "ssh -p $SSH_PORT -i ~/.ssh/id_ed25519" \
+            ./ "${SSH_USER}@${SSH_HOST}:/root/kadr/"
+
+      - name: Install dependencies and restart service
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+        run: |
+          ssh -p "$SSH_PORT" -i ~/.ssh/id_ed25519 "${SSH_USER}@${SSH_HOST}" bash -s << 'EOF'
+            set -euo pipefail
+            cd /root/kadr
+
+            sudo -u kadr /root/kadr/.venv/bin/pip install --no-cache-dir --quiet -r /root/kadr/requirements.txt
+
+            systemctl restart kadr.service
+
+            for i in $(seq 1 15); do
+              if systemctl is-active --quiet kadr.service && curl -fsS http://127.0.0.1:8000/api/auth/status > /dev/null; then
+                echo "Deploy OK - kadr.service is active and healthy."
+                exit 0
+              fi
+              sleep 1
+            done
+
+            echo "Error: kadr.service failed healthcheck after restart." >&2
+            exit 1
+          EOF
