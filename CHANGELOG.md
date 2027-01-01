@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2027-01-01
+
+### Added
+- Automated Android TV APK build script (`android-tv/build.sh`) integrated into GitHub Actions `deploy.yml` (publishes `https://radarvod.pl/tv.apk`) and `release.yml` (attaches `kadr-tv.apk` to GitHub Releases).
+
 ## [2.3.0] - 2027-01-01
 
 ### Added
@@ -62,7 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Full PL catalog synchronization via TMDB API (`watch_region=PL`) merged with official IMDb ratings (`title.ratings.tsv.gz`).
 - Quick calibration mode, personalized recommendations with explanations, mood search, and platform/monetization filters (`flatrate`, `free`, `rent`, `buy`).
 
-[Unreleased]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.0.0...v2.1.0

@@ -17,6 +17,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Build Android TV APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: bash android-tv/build.sh static/kadr-tv.apk
+
       - name: Setup SSH
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -48,7 +56,6 @@ jobs:
             --exclude='*.db-shm' \
             --exclude='.imdb_ratings_cache.tsv.gz' \
             --exclude='*.bak' \
-            --exclude='static/*.apk' \
             --exclude='static/*.apk.idsig' \
             -e "ssh -p $SSH_PORT -i ~/.ssh/id_ed25519" \
             ./ "${SSH_USER}@${SSH_HOST}:/root/kadr/"

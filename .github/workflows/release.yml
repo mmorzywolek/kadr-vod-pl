@@ -15,13 +15,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Build Android TV APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: bash android-tv/build.sh static/kadr-tv.apk
+
       - name: Create Release from tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — skipping."
+            echo "Release $TAG already exists — uploading updated APK asset."
+            gh release upload "$TAG" static/kadr-tv.apk --clobber
             exit 0
           fi
 
@@ -37,10 +46,12 @@ jobs:
 
           if [ -s "$NOTES_FILE" ]; then
             gh release create "$TAG" \
+              static/kadr-tv.apk \
               --title "$TAG" \
               --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" \
+              static/kadr-tv.apk \
               --title "$TAG" \
               --generate-notes
           fi
