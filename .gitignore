@@ -8,4 +8,5 @@ catalog.db-wal
 .imdb_ratings_cache.tsv.gz
 .env
 .env.*
+!.env.example
 .DS_Store
