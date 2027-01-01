@@ -127,7 +127,7 @@ kbd {
   transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, box-shadow 0.18s ease;
 }
 
-.side-rail:hover,
+body:not(.tv-mode) .side-rail:hover,
 .side-rail:focus-within {
   width: var(--rail-w-open);
   background: rgba(16, 16, 21, 0.98);
@@ -230,21 +230,34 @@ kbd {
   color: var(--ink);
 }
 
+.rail-btn.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
 .rail-btn.active .icon {
   color: var(--accent);
 }
 
 .rail-label {
   opacity: 0;
+  transform: translate3d(-4px, 0, 0);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.14s ease-out, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.side-rail:hover .rail-label,
+body:not(.tv-mode) .side-rail:hover .rail-label,
 .side-rail:focus-within .rail-label {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
 .rail-count {
@@ -260,7 +273,7 @@ kbd {
   transition: opacity 0.12s ease;
 }
 
-.side-rail:hover .rail-count,
+body:not(.tv-mode) .side-rail:hover .rail-count,
 .side-rail:focus-within .rail-count {
   opacity: 1;
 }
@@ -562,6 +575,103 @@ kbd {
 
 .view.active {
   display: block;
+  animation: kadr-view-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* CINEMA MICRO-ANIMATIONS (STRICTLY GPU TRANSFORM + OPACITY) */
+@keyframes kadr-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kadr-spot-a {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kadr-spot-b {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kadr-grid-a {
+  from {
+    opacity: 0.35;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kadr-grid-b {
+  from {
+    opacity: 0.35;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kadr-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes kadr-sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kadr-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes kadr-shimmer {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+
+.movie-grid.anim-a {
+  animation: kadr-grid-a 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.movie-grid.anim-b {
+  animation: kadr-grid-b 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* DISCOVER HEADER & PRESETS (CLEAN PILLS, ZERO OVERLAP) */
@@ -889,37 +999,69 @@ kbd {
   height: 236px;
   border-radius: 10px;
   overflow: hidden;
-  background: var(--bg-elevated);
+  background: #0c0c0e;
   display: flex;
   align-items: flex-end;
+  contain: layout style paint;
 }
 
-.tv-spotlight-bg {
+.tv-spotlight-media {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 74%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tv-spotlight-img {
   position: absolute;
   inset: 0;
-  background-size: cover;
-  background-position: right 22%;
-  opacity: 0.62;
-  transition: background-image 0.2s ease;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  display: block;
+  opacity: 0;
+  transform: scale3d(1.03, 1.03, 1);
+  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.tv-spotlight-bg::after {
+.tv-spotlight-img.is-active {
+  opacity: 0.78;
+  transform: scale3d(1, 1, 1);
+  z-index: 1;
+}
+
+.tv-spotlight-media::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, #0c0c0e 0%, rgba(12, 12, 14, 0.92) 44%, rgba(12, 12, 14, 0.35) 78%, rgba(12, 12, 14, 0.15) 100%),
-              linear-gradient(0deg, #0c0c0e 0%, rgba(12, 12, 14, 0.4) 36%, transparent 70%);
+  z-index: 2;
+  background:
+    linear-gradient(90deg, #0c0c0e 0%, rgba(12, 12, 14, 0.9) 24%, rgba(12, 12, 14, 0.3) 60%, rgba(12, 12, 14, 0.12) 100%),
+    linear-gradient(180deg, rgba(12, 12, 14, 0.62) 0%, rgba(12, 12, 14, 0.14) 28%, transparent 52%),
+    linear-gradient(0deg, #0c0c0e 0%, rgba(12, 12, 14, 0.56) 28%, transparent 66%);
 }
 
 .tv-spotlight-content {
   position: relative;
-  z-index: 2;
-  width: 64%;
-  max-width: 780px;
-  padding: 20px 26px;
+  z-index: 3;
+  width: 58%;
+  max-width: 760px;
+  padding: 18px 26px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+}
+
+.tv-spotlight-content.spot-a {
+  animation: kadr-spot-a 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tv-spotlight-content.spot-b {
+  animation: kadr-spot-b 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .spotlight-head {
@@ -1483,6 +1625,7 @@ kbd {
   grid-template-columns: 196px 1fr;
   gap: 26px;
   align-items: start;
+  animation: kadr-spot-a 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .triage-poster {
@@ -1637,6 +1780,13 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  animation: kadr-backdrop-in 0.16s ease-out both;
+  transition: opacity 0.13s ease-in;
+}
+
+.modal-backdrop.closing {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .detail-sheet,
@@ -1649,6 +1799,15 @@ kbd {
   max-height: 92vh;
   overflow-y: auto;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+  animation: kadr-sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.13s ease-in, opacity 0.13s ease-in;
+}
+
+.modal-backdrop.closing .detail-sheet,
+.modal-backdrop.closing .sync-sheet,
+.modal-backdrop.closing .pair-sheet {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.985);
 }
 
 .detail-sheet {
@@ -1781,24 +1940,32 @@ kbd {
   border-color: var(--ink);
 }
 
-.watch-link.primary-watch {
-  background: var(--accent);
-  color: var(--bg);
-  border-color: var(--accent);
-}
-
-.watch-link.primary-watch small {
-  color: rgba(12, 12, 14, 0.78);
-}
-
-.watch-link.primary-watch:hover {
-  opacity: 0.92;
-}
-
 .watch-link.secondary-link {
   background: transparent;
   border-color: var(--hairline);
   color: var(--ink-secondary);
+}
+
+.watch-badge {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 0 12px;
+  border-radius: var(--radius-ui);
+  user-select: none;
+  pointer-events: none;
+}
+
+.watch-badge small {
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 12.5px;
 }
 
 .watch-link small {
@@ -1865,6 +2032,14 @@ kbd {
 .similar-section {
   border-top: 1px solid var(--hairline);
   padding-top: 18px;
+  animation: kadr-spot-a 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.similar-skel {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-poster);
+  background: var(--bg-surface);
+  animation: kadr-shimmer 1.1s ease-in-out infinite;
 }
 
 .similar-section h3 {
@@ -2066,6 +2241,7 @@ label.field-label[title] {
   gap: 14px;
   font-size: 13.5px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
+  animation: kadr-toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .toast .text-btn {
@@ -2075,36 +2251,375 @@ label.field-label[title] {
 }
 
 /* =========================================================
-   ANDROID TV 10-FOOT MODE (PRIME / NETFLIX / HBO MAX LAYOUT)
+   RESPONSIVE TABLET & MOBILE (NON-TV ONLY)
    ========================================================= */
-body.tv-mode {
-  font-size: 16px;
-  --control-h: 40px;
-  --rail-w: 68px;
-  --rail-w-open: 232px;
-  --container: 1840px;
+@media (max-width: 960px) {
+  body:not(.tv-mode) .toolbar-top,
+  body:not(.tv-mode) .toolbar-filters,
+  body:not(.tv-mode) .catalog-wrap,
+  body:not(.tv-mode) .page-header,
+  body:not(.tv-mode) .triage-wrap,
+  body:not(.tv-mode) .search-screen {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  body:not(.tv-mode) .search-screen {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  body:not(.tv-mode) .search-left {
+    position: static;
+  }
+
+  body:not(.tv-mode) .triage-controls-wrap {
+    grid-template-columns: 1fr;
+  }
+
+  body:not(.tv-mode) .detail-top,
+  body:not(.tv-mode) .triage-card,
+  body:not(.tv-mode) .sync-options-grid {
+    grid-template-columns: 1fr;
+  }
+
+  body:not(.tv-mode) .detail-poster,
+  body:not(.tv-mode) .triage-poster {
+    max-width: 160px;
+  }
+
+  body:not(.tv-mode) .similar-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
-body.tv-mode .toolbar {
-  margin-bottom: 14px;
+@media (max-width: 768px) {
+  body:not(.tv-mode) .side-rail {
+    display: none;
+  }
+
+  body:not(.tv-mode) .main-content {
+    margin-left: 0;
+  }
+
+  body:not(.tv-mode) .mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: rgba(12, 12, 14, 0.96);
+    border-bottom: 1px solid var(--hairline);
+    position: sticky;
+    top: 0;
+    z-index: 45;
+  }
+
+  body:not(.tv-mode) .mobile-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+  }
+
+  body:not(.tv-mode) .mob-nav-btn {
+    height: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--ink-secondary);
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  body:not(.tv-mode) .mob-nav-btn.active {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+
+  body:not(.tv-mode) .toolbar {
+    position: static;
+  }
+
+  body:not(.tv-mode) .toolbar-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  body:not(.tv-mode) .toolbar-right-controls {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  body:not(.tv-mode) .search-inline {
+    width: 100%;
+  }
+
+  body:not(.tv-mode) .filters-right {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  body:not(.tv-mode) .filters-right .filter-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  body:not(.tv-mode) .movie-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 12px;
+  }
+
+  body:not(.tv-mode) .triage-btn kbd {
+    display: none;
+  }
+
+  body:not(.tv-mode) .triage-group-btns {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  body:not(.tv-mode) .modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  body:not(.tv-mode) .detail-sheet,
+  body:not(.tv-mode) .sync-sheet,
+  body:not(.tv-mode) .pair-sheet {
+    max-width: 100%;
+    max-height: 94dvh;
+    border-radius: 12px 12px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+  }
+
+  body:not(.tv-mode) .detail-body {
+    padding: 18px 16px max(26px, env(safe-area-inset-bottom));
+  }
+}
+
+/* =========================================================
+   ANDROID TV 10-FOOT MODE (PRIME VIDEO PINNED HERO + 60FPS)
+   ========================================================= */
+body.tv-mode {
+  font-size: 15px;
+  --control-h: 36px;
+  --rail-w: 60px;
+  --rail-w-open: 220px;
+  --container: 1840px;
+  height: 100vh;
+  overflow: hidden;
+}
+
+body.tv-mode .app-shell,
+body.tv-mode .main-content {
+  height: 100vh;
+  overflow: hidden;
+}
+
+body.tv-mode .view.active {
+  height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+body.tv-mode .view.active::-webkit-scrollbar {
+  display: none;
+}
+
+/* Zero heavy blur/shadows on Android TV WebView GPU, sleek 60fps micro-transitions */
+body.tv-mode .side-rail {
+  padding: 12px 8px;
+  background: #101014;
+  contain: layout style;
+  transition: width 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease-out;
+}
+
+body.tv-mode .side-rail:focus-within {
+  width: var(--rail-w-open);
+  background: #14141a;
+  box-shadow: 2px 0 0 var(--hairline-strong);
+}
+
+/* Na Android TV WebView focus programowy (.focus()) musi zawsze dawać wyraźne podświetlenie */
+body.tv-mode .rail-btn:focus,
+body.tv-mode .rail-brand:focus,
+body.tv-mode .preset-tab:focus,
+body.tv-mode .seg-btn:focus,
+body.tv-mode .btn-ghost:focus,
+body.tv-mode .btn-primary:focus,
+body.tv-mode .watch-link:focus,
+body.tv-mode .detail-act-btn:focus,
+body.tv-mode .triage-btn:focus,
+body.tv-mode .control-trigger:focus,
+body.tv-mode .filter-select:focus,
+body.tv-mode .modal-close:focus,
+body.tv-mode .kbd-key:focus,
+body.tv-mode .suggest-pill:focus {
+  outline: none;
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+body.tv-mode .rail-btn:focus .icon,
+body.tv-mode .rail-btn:focus .rail-count,
+body.tv-mode .watch-link:focus small,
+body.tv-mode .triage-btn:focus kbd {
+  color: var(--bg);
+}
+
+/* GPU-composited focus rim (animuje tylko opacity + transform, zero ciężkiego box-shadow!) */
+body.tv-mode .poster-frame::after,
+body.tv-mode .similar-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2.5px solid var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-out;
+}
+
+body.tv-mode .similar-poster {
+  position: relative;
+}
+
+body.tv-mode .film-item:focus,
+body.tv-mode .film-item:focus-visible {
+  outline: none;
+  transform: scale3d(1.045, 1.045, 1);
+  z-index: 4;
+}
+
+body.tv-mode .film-item:focus .poster-frame,
+body.tv-mode .film-item:focus-visible .poster-frame {
+  box-shadow: none;
+}
+
+body.tv-mode .film-item:focus .poster-frame::after,
+body.tv-mode .film-item:focus-visible .poster-frame::after {
+  opacity: 1;
+}
+
+body.tv-mode .similar-item:focus,
+body.tv-mode .similar-item:focus-visible {
+  outline: none;
+  transform: scale3d(1.045, 1.045, 1);
+  z-index: 3;
+}
+
+body.tv-mode .similar-item:focus .similar-poster,
+body.tv-mode .similar-item:focus-visible .similar-poster {
+  box-shadow: none;
+}
+
+body.tv-mode .similar-item:focus .similar-poster::after,
+body.tv-mode .similar-item:focus-visible .similar-poster::after {
+  opacity: 1;
+}
+
+body.tv-mode .rail-btn,
+body.tv-mode .preset-tab,
+body.tv-mode .seg-btn,
+body.tv-mode .watch-link,
+body.tv-mode .detail-act-btn,
+body.tv-mode .kbd-key,
+body.tv-mode .suggest-pill {
+  transition: background-color 0.1s ease-out, color 0.1s ease-out, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.tv-mode .poster-frame,
+body.tv-mode .poster-img,
+body.tv-mode .film-title,
+body.tv-mode .similar-poster {
+  transition: none;
+}
+
+body.tv-mode .film-item:hover .poster-img {
+  transform: none;
+}
+
+/* PRIME VIDEO DISCOVER LAYOUT: floating GPU-animated top bar over full-bleed pinned hero + scrollable shelf */
+body.tv-mode #view-discover.active {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+body.tv-mode #view-discover:not(.tv-no-spotlight) .toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  background: linear-gradient(180deg, rgba(12, 12, 14, 0.94) 0%, rgba(12, 12, 14, 0.72) 72%, rgba(12, 12, 14, 0) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: none;
+  margin-bottom: 0;
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease-out;
+}
+
+body.tv-mode #view-discover:not(.tv-no-spotlight) .toolbar.tv-filters-active {
+  background: rgba(12, 12, 14, 0.96);
+  border-bottom: 1px solid var(--hairline);
+}
+
+body.tv-mode #view-discover.tv-no-spotlight .toolbar {
+  position: relative;
+  flex: 0 0 auto;
+  background: #0c0c0e;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 0;
+}
+
+/* Płynny GPU slide-up + fade górnego paska przy zejściu niżej w katalog — ZERO przeskoku layoutu! */
+body.tv-mode #view-discover.tv-toolbar-hidden:not(.tv-no-spotlight) .toolbar {
+  transform: translate3d(0, -100%, 0);
+  opacity: 0;
+  pointer-events: none;
 }
 
 body.tv-mode .toolbar-top {
-  padding: 10px 28px;
+  max-width: none;
+  padding: 9px 24px 8px;
   flex-wrap: nowrap;
+  gap: 12px;
+}
+
+body.tv-mode .toolbar-filters {
+  max-width: none;
+  padding: 0 24px 10px;
 }
 
 body.tv-mode .preset-tab {
-  font-size: 15.5px;
-  padding: 0 16px;
+  font-size: 14.5px;
+  padding: 0 13px;
 }
 
 body.tv-mode .media-type-group .seg-btn {
-  font-size: 14.5px;
-  padding: 0 14px;
+  font-size: 13.5px;
+  padding: 0 11px;
 }
 
-/* W trybie TV szukajka i pasek filtrow chowaja sie domyslnie (otwierane z lewego paska) */
+/* W trybie TV szukajka i pasek filtrów chowają się domyślnie (otwierane z lewego paska) */
 body.tv-mode .search-inline:not(.tv-open) {
   display: none;
 }
@@ -2113,22 +2628,83 @@ body.tv-mode .toolbar-filters:not(.tv-open) {
   display: none;
 }
 
+/* Przypięty pełnoekranowy baner Hero (tło ciągnie się aż pod górną krawędź jak na Prime Video) */
 body.tv-mode .tv-spotlight {
-  padding: 0 28px;
-  margin-bottom: 16px;
+  flex: 0 0 auto;
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid rgba(242, 240, 236, 0.05);
+}
+
+body.tv-mode .tv-spotlight-inner {
+  height: clamp(232px, 46vh, 360px);
+  border-radius: 0;
+  align-items: flex-end;
+}
+
+body.tv-mode .tv-spotlight-content {
+  width: 58%;
+  max-width: 720px;
+  padding: 54px 24px 16px;
+  gap: 4px;
+}
+
+body.tv-mode .spotlight-title {
+  font-size: clamp(26px, 5.2vh, 40px);
+  line-height: 1.04;
+}
+
+body.tv-mode .spotlight-overview {
+  font-size: clamp(13px, 2.5vh, 15px);
+  line-height: 1.38;
+  -webkit-line-clamp: 2;
+}
+
+body.tv-mode .spotlight-foot {
+  font-size: clamp(12px, 2.2vh, 13.5px);
+  margin-top: 2px;
+}
+
+/* Przewijana półka z plakatami pod przypiętym banerem */
+body.tv-mode #view-discover .catalog-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: none;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 24px 36px;
+  scrollbar-width: none;
+}
+
+body.tv-mode #view-discover .catalog-wrap::-webkit-scrollbar {
+  display: none;
 }
 
 body.tv-mode .catalog-wrap {
-  padding: 0 28px 64px;
+  max-width: none;
+  padding: 0 24px 48px;
 }
 
-/* Mniejsze plakaty = wiecej filmow naraz na ekranie TV (6-8 w rzedzie) */
+/* 6 wyraźnych plakatów w rzędzie na 960px TV, 7-8 na 1920px */
 body.tv-mode .movie-grid {
-  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
-  gap: 20px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(124px, 13.5vw, 195px), 1fr));
+  gap: 16px 12px;
 }
 
-/* Brak chipow streamingowych i docka na kartach w siatce TV (dopiero po wejsciu w film!) */
+body.tv-mode .film-item {
+  contain: layout style;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.tv-mode .similar-item {
+  contain: layout style;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Brak chipów streamingowych i docka na kartach w siatce TV (dopiero po wejściu w film!) */
 body.tv-mode .film-offers,
 body.tv-mode .poster-dock,
 body.tv-mode .film-reason {
@@ -2136,106 +2712,166 @@ body.tv-mode .film-reason {
 }
 
 body.tv-mode .film-caption {
-  padding-top: 6px;
+  padding-top: 5px;
   gap: 2px;
 }
 
 body.tv-mode .film-title {
-  font-size: 16.5px;
+  font-size: 15.5px;
   -webkit-line-clamp: 1;
 }
 
 body.tv-mode .meta-row {
-  font-size: 12.5px;
-  gap: 3px 8px;
+  font-size: 12px;
+  gap: 3px 7px;
 }
 
-body.tv-mode .film-item:focus-visible {
-  transform: scale(1.06);
-  z-index: 4;
-}
-
-body.tv-mode .film-item:focus-visible .poster-frame {
-  box-shadow: 0 0 0 3px var(--accent), 0 16px 34px rgba(0, 0, 0, 0.8);
-}
-
-/* Kompaktowy modal szczegolow na TV — calosc (plakat, tytul, streamingi, akcje, opis, obsada) na 1 ekranie! */
+/* Kompaktowy modal szczegółów na TV — bez 3 wielkich plakatów w Podobnych! */
 body.tv-mode .modal-backdrop {
-  padding: 16px 28px;
+  padding: 12px 24px;
+  background: rgba(6, 6, 8, 0.9);
 }
 
 body.tv-mode .detail-sheet {
-  max-width: 1120px;
+  max-width: min(1140px, 94vw);
   max-height: 94vh;
+  box-shadow: none;
+  scrollbar-width: none;
+}
+
+body.tv-mode .detail-sheet::-webkit-scrollbar {
+  display: none;
 }
 
 body.tv-mode .detail-body {
-  padding: 22px 26px;
+  padding: 18px 22px 20px;
 }
 
 body.tv-mode .detail-top {
-  grid-template-columns: 186px 1fr;
-  gap: 24px;
-  margin-bottom: 18px;
+  grid-template-columns: clamp(134px, 15.5vw, 186px) 1fr;
+  gap: 20px;
+  margin-bottom: 14px;
+}
+
+body.tv-mode .detail-poster {
+  max-width: none;
+  box-shadow: none;
 }
 
 body.tv-mode .detail-title {
-  font-size: 38px;
+  font-size: clamp(28px, 5.4vh, 38px);
+}
+
+body.tv-mode .detail-watch-block {
+  margin: 10px 0 8px;
 }
 
 body.tv-mode .detail-overview {
-  font-size: 15px;
-  line-height: 1.44;
+  font-size: 14px;
+  line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  margin-bottom: 8px;
+}
+
+body.tv-mode .detail-credits {
+  font-size: 12.5px;
 }
 
 body.tv-mode .watch-link {
-  height: 42px;
-  font-size: 15px;
-  padding: 0 16px;
+  height: 38px;
+  font-size: 14px;
+  padding: 0 14px;
+}
+
+body.tv-mode .detail-actions {
+  gap: 6px;
+  margin: 8px 0 10px;
 }
 
 body.tv-mode .detail-act-btn,
 body.tv-mode .btn-primary,
 body.tv-mode .btn-ghost {
-  height: 40px;
-  font-size: 14.5px;
-  padding: 0 15px;
+  height: 36px;
+  font-size: 13.5px;
+  padding: 0 12px;
 }
 
+/* Rekomendacje w szczegółach na TV: jeden zgrabny rząd 6 mniejszych kart zamiast 3 ogromnych */
+body.tv-mode .similar-section {
+  padding-top: 12px;
+}
+
+body.tv-mode .similar-section h3 {
+  font-size: 19px;
+  margin: 0 0 10px;
+}
+
+body.tv-mode .similar-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+body.tv-mode .similar-poster {
+  margin-bottom: 5px;
+}
+
+body.tv-mode .similar-title {
+  font-size: 14px;
+  -webkit-line-clamp: 1;
+}
+
+body.tv-mode .similar-item .meta-row {
+  font-size: 11.5px;
+}
+
+/* Ekran Szukaj i Kalibracji na TV (w tym 960x540) */
 body.tv-mode .search-screen {
-  padding: 20px 28px 56px;
-  grid-template-columns: 336px minmax(0, 1fr);
-  gap: 30px;
+  max-width: none;
+  padding: 18px 24px 48px;
+  grid-template-columns: clamp(264px, 30vw, 336px) minmax(0, 1fr);
+  gap: 22px;
 }
 
 body.tv-mode .kbd-key {
-  height: 44px;
-  font-size: 17px;
+  height: 40px;
+  font-size: 16px;
 }
 
 body.tv-mode .kbd-act {
-  height: 38px;
-  font-size: 14px;
+  height: 34px;
+  font-size: 13px;
 }
 
 body.tv-mode .suggest-pill {
-  height: 38px;
-  font-size: 14.5px;
-  padding: 0 16px;
+  height: 34px;
+  font-size: 13.5px;
+  padding: 0 13px;
 }
 
 body.tv-mode .search-grid {
-  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
-  gap: 18px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(118px, 13vw, 165px), 1fr));
+  gap: 14px 10px;
+}
+
+body.tv-mode .triage-wrap {
+  padding: 18px 24px 40px;
+}
+
+body.tv-mode .triage-card {
+  grid-template-columns: clamp(146px, 17vw, 196px) 1fr;
+  gap: 22px;
+}
+
+body.tv-mode .triage-controls-wrap {
+  grid-template-columns: 3fr 2fr;
 }
 
 body.tv-mode .triage-btn {
-  height: 50px;
-  font-size: 15.5px;
+  height: 46px;
+  font-size: 14.5px;
 }
 
 body.tv-mode .triage-btn kbd {
@@ -2254,156 +2890,12 @@ body.native-tv-apk #btn-open-pair-tv {
   }
 }
 
-/* RESPONSIVE TABLET & MOBILE */
-@media (max-width: 960px) {
-  .toolbar-top,
-  .toolbar-filters,
-  .catalog-wrap,
-  .page-header,
-  .triage-wrap,
-  .search-screen {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-
-  .search-screen {
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
-
-  .search-left {
-    position: static;
-  }
-
-  .triage-controls-wrap {
-    grid-template-columns: 1fr;
-  }
-
-  .detail-top,
-  .triage-card,
-  .sync-options-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .detail-poster,
-  .triage-poster {
-    max-width: 160px;
-  }
-
-  .similar-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 768px) {
-  .side-rail {
-    display: none;
-  }
-
-  .main-content {
-    margin-left: 0;
-  }
-
-  .mobile-topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
-    background: rgba(12, 12, 14, 0.96);
-    border-bottom: 1px solid var(--hairline);
-    position: sticky;
-    top: 0;
-    z-index: 45;
-  }
-
-  .mobile-nav {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    overflow-x: auto;
-  }
-
-  .mob-nav-btn {
-    height: 32px;
-    padding: 0 10px;
-    border: none;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--ink-secondary);
-    font-size: 13.5px;
-    font-weight: 700;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .mob-nav-btn.active {
-    background: var(--bg-hover);
-    color: var(--ink);
-  }
-
-  .toolbar {
-    position: static;
-  }
-
-  .toolbar-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-
-  .toolbar-right-controls {
-    justify-content: space-between;
-    flex-wrap: wrap;
-  }
-
-  .search-inline {
-    width: 100%;
-  }
-
-  .filters-right {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .filters-right .filter-select {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .movie-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 12px;
-  }
-
-  .triage-btn kbd {
-    display: none;
-  }
-
-  .triage-group-btns {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .modal-backdrop {
-    padding: 0;
-    align-items: flex-end;
-  }
-
-  .detail-sheet,
-  .sync-sheet,
-  .pair-sheet {
-    max-width: 100%;
-    max-height: 94dvh;
-    border-radius: 12px 12px 0 0;
-    border-left: none;
-    border-right: none;
-    border-bottom: none;
-  }
-
-  .detail-body {
-    padding: 18px 16px max(26px, env(safe-area-inset-bottom));
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,500&family=Lato:ital,wght@0,400;0,700;1,400&display=swap" />
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <div class="auth-screen hidden" id="auth-screen">
@@ -266,10 +266,26 @@
           </div>
         </div>
 
-        <!-- Prime Video-style Spotlight Hero w trybie TV (aktualizowany po najechaniu pilotem) -->
+        <!-- Prime Video-style Spotlight Hero w trybie TV (przypięty u góry, cross-fade tła) -->
         <section class="tv-spotlight hidden" id="tv-spotlight" aria-live="polite">
-          <div class="tv-spotlight-bg" id="tv-spotlight-bg"></div>
-          <div class="tv-spotlight-content" id="tv-spotlight-content"></div>
+          <div class="tv-spotlight-inner">
+            <div class="tv-spotlight-media">
+              <img class="tv-spotlight-img" id="tv-spotlight-img-a" alt="" decoding="async" />
+              <img class="tv-spotlight-img" id="tv-spotlight-img-b" alt="" decoding="async" />
+            </div>
+            <div class="tv-spotlight-content" id="tv-spotlight-content">
+              <div class="spotlight-head">
+                <h2 class="spotlight-title" id="tv-spotlight-title"></h2>
+                <span class="type-tag hidden" id="tv-spotlight-type">Serial</span>
+              </div>
+              <div class="meta-row" id="tv-spotlight-meta"></div>
+              <p class="spotlight-overview" id="tv-spotlight-overview"></p>
+              <div class="spotlight-foot">
+                <span class="spotlight-providers" id="tv-spotlight-providers"></span>
+                <span class="spotlight-reason" id="tv-spotlight-reason"></span>
+              </div>
+            </div>
+          </div>
         </section>
 
         <div class="catalog-wrap">
@@ -487,6 +503,6 @@
     <button class="text-btn hidden" id="toast-undo" type="button">Cofnij</button>
   </div>
 
-  <script src="/static/app.js?v=11" defer></script>
+  <script src="/static/app.js?v=15" defer></script>
 </body>
 </html>
