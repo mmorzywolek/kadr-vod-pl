@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -15,6 +17,109 @@ logger = logging.getLogger(__name__)
 
 JUSTWATCH_GRAPHQL_URL = "https://apis.justwatch.com/graphql"
 CACHE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
+
+ANDROID_TV_PACKAGES: dict[str, str] = {
+    "prime_video": "com.amazon.amazonvideo.livingroom",
+    "hbo_max": "com.wbd.stream",
+    "netflix": "com.netflix.ninja",
+    "disney_plus": "com.disney.disneyplus",
+    "apple_tv": "com.apple.atve.androidtv.appletv",
+    "skyshowtime": "com.skyshowtime.skyshowtime.google",
+    "tvp_vod": "com.tvp.vodtv.tv",
+    "canal_plus": "com.canal.android.canal",
+    "player": "pl.tvn.player.tv",
+    "polsat_box_go": "pl.cyfrowypolsat.cpgo",
+    "cda_premium": "pl.cda.tv",
+    "rakuten_tv": "tv.wuaki.apptv",
+    "arte": "tv.arte.plus7",
+    "mubi": "com.mubi",
+}
+
+_CDA_VIDEO_ID_RE = re.compile(r"cda\.pl/video/([A-Za-z0-9]+)(?:/|\?|$)", re.IGNORECASE)
+
+
+def _leanback_launch_intent(package_name: str) -> str:
+    return (
+        "intent:#Intent;"
+        "action=android.intent.action.MAIN;"
+        "category=android.intent.category.LEANBACK_LAUNCHER;"
+        f"package={package_name};end"
+    )
+
+
+def _https_intent(url: str, package_name: str) -> str:
+    parsed = urlparse(url)
+    if not parsed.netloc:
+        return ""
+    scheme = parsed.scheme or "https"
+    path_and_query = parsed.path or ""
+    if parsed.query:
+        path_and_query = f"{path_and_query}?{parsed.query}"
+    return f"intent://{parsed.netloc}{path_and_query}#Intent;scheme={scheme};package={package_name};end"
+
+
+def build_android_tv_intent(
+    slug: str, web_url: str = "", query: str = ""
+) -> str:
+    """Build an Android TV intent:// URI that opens the native TV app directly (never a browser).
+
+    Works both with direct JustWatch web URLs (converting Polish URLs like CDA / TVP VOD / CANAL+
+    to their native Android TV schemes) and as a fallback when JustWatch has no offer.
+    """
+    pkg = ANDROID_TV_PACKAGES.get(slug)
+    if not pkg:
+        return ""
+
+    clean_url = (web_url or "").strip()
+    parsed = urlparse(clean_url) if clean_url else None
+    host = (parsed.netloc or "").lower() if parsed else ""
+    path = (parsed.path or "") if parsed else ""
+    encoded_q = quote(query.strip(), safe="") if query and "%" not in query else (query or "").strip()
+
+    if slug == "cda_premium":
+        match = _CDA_VIDEO_ID_RE.search(clean_url)
+        if match and match.group(1).lower() != "show":
+            video_id = match.group(1)
+            return f"intent://pl.cda.tv/video/{video_id}#Intent;scheme=cdapltv;package={pkg};end"
+        return f"intent://pl.cda.tv/start#Intent;scheme=cdapltv;package={pkg};end"
+
+    if slug == "tvp_vod":
+        if "vod.tvp.pl" in host and path and path != "/" and not path.startswith("/szukaj"):
+            deeplink_path = path if path.startswith("/deeplink") else f"/deeplink{path}"
+            return f"intent://vod.tvp.pl{deeplink_path}#Intent;scheme=https;package={pkg};end"
+        return f"intent://vod.tvp.pl/deeplink#Intent;scheme=https;package={pkg};end"
+
+    if slug == "canal_plus":
+        if any(h in host for h in ("canalplus.com", "mycanal.fr", "mycan.al")):
+            return _https_intent(clean_url, pkg)
+        if encoded_q:
+            return f"intent://www.canalplus.com/pl/szukaj?q={encoded_q}#Intent;scheme=https;package={pkg};end"
+        return _leanback_launch_intent(pkg)
+
+    if slug == "prime_video":
+        if "app.primevideo.com" in host or "watch.amazon." in host:
+            return _https_intent(clean_url, pkg)
+        if encoded_q:
+            return f"intent://app.primevideo.com/search?phrase={encoded_q}#Intent;scheme=https;package={pkg};end"
+        return _leanback_launch_intent(pkg)
+
+    if slug == "hbo_max":
+        if "play.max.com" in host or "play.hbomax.com" in host:
+            return _https_intent(clean_url, pkg)
+        if encoded_q:
+            return f"intent://play.max.com/search?q={encoded_q}#Intent;scheme=https;package={pkg};end"
+        return _leanback_launch_intent(pkg)
+
+    if slug == "apple_tv":
+        if "tv.apple.com" in host:
+            return _https_intent(clean_url, pkg)
+        if encoded_q:
+            return f"intent://tv.apple.com/pl/search?term={encoded_q}#Intent;scheme=https;package={pkg};end"
+        return _leanback_launch_intent(pkg)
+
+    # For providers without verified web-to-TV intent filters (Player, Polsat Box Go, Netflix search,
+    # Disney+ search, SkyShowtime, Rakuten, Arte, MUBI), launch the installed Android TV app directly.
+    return _leanback_launch_intent(pkg)
 
 JW_QUERY = """
 query ($s: String!, $c: Country!, $types: [ObjectType!]) {
@@ -75,6 +180,7 @@ def _map_package_to_slug(technical_name: str, clear_name: str) -> str | None:
         "polsatboxgo": "polsat_box_go",
         "cdapremium": "cda_premium",
         "rakutentv": "rakuten_tv",
+        "wuaki": "rakuten_tv",
         "arte": "arte",
         "mubi": "mubi",
     }
@@ -235,22 +341,21 @@ def apply_deeplinks_to_movie(
     deeplinks: dict[tuple[str, str], dict[str, str]],
 ) -> dict[str, Any]:
     """Upgrade provider_links on a movie dict with direct web URLs and Android TV intent URIs."""
-    if not deeplinks:
-        return movie
-
-    # Also build per-provider fallback (e.g. if flatrate/rent share the same detail page)
+    # Build per-provider fallback (e.g. if flatrate/rent share the same detail page)
     by_slug: dict[str, dict[str, str]] = {}
-    for (slug, _mon), urls in deeplinks.items():
+    for (slug, _mon), urls in (deeplinks or {}).items():
         cur = by_slug.get(slug)
         if not cur or (urls.get("tv_deeplink") and not cur.get("tv_deeplink")):
             by_slug[slug] = urls
+
+    query = (movie.get("title_pl") or movie.get("original_title") or "").strip()
 
     upgraded_links = []
     for link in movie.get("provider_links") or []:
         item = dict(link)
         slug = item["slug"]
         mon = item["monetization"]
-        match = deeplinks.get((slug, mon)) or by_slug.get(slug)
+        match = (deeplinks or {}).get((slug, mon)) or by_slug.get(slug)
         if match:
             if match.get("web_url"):
                 item["url"] = match["web_url"]
@@ -258,6 +363,16 @@ def apply_deeplinks_to_movie(
             if match.get("tv_deeplink"):
                 item["tv_url"] = match["tv_deeplink"]
                 item["is_direct"] = True
+            else:
+                synthesized = build_android_tv_intent(
+                    slug, web_url=match.get("web_url") or "", query=query
+                )
+                if synthesized:
+                    item["tv_url"] = synthesized
+        elif not item.get("tv_url"):
+            synthesized = build_android_tv_intent(slug, web_url="", query=query)
+            if synthesized:
+                item["tv_url"] = synthesized
         upgraded_links.append(item)
 
     movie["provider_links"] = upgraded_links

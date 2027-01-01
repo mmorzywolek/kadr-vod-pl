@@ -1206,10 +1206,11 @@ async function loadHistory() {
 /* DETAIL MODAL — NATYCHMIASTOWE OTWARCIE Z CACHE + HYDRACJA LINKÓW I PODOBNYCH W TLE */
 function buildWatchLinksMarkup(m) {
   const providerLinks = m.provider_links || [];
+  const titleAttr = esc(m.title_pl || m.original_title || '');
   const linksHtml = providerLinks
     .map(
       (l) => `
-      <a class="watch-link" href="${esc(l.url)}" data-tv-url="${esc(l.tv_url || l.url)}" data-web-url="${esc(l.url)}" data-provider="${esc(l.slug)}" data-mon="${esc(l.monetization || '')}" target="_blank" rel="noopener">
+      <a class="watch-link" href="${esc(l.url)}" data-tv-url="${esc(l.tv_url || l.url)}" data-web-url="${esc(l.url)}" data-provider="${esc(l.slug)}" data-mon="${esc(l.monetization || '')}" data-title="${titleAttr}" target="_blank" rel="noopener">
         ${ICONS.play}
         <span>${esc(l.label)}</span>
         <small>${esc(l.monetization_label)}</small>
@@ -1344,13 +1345,17 @@ function renderDetailModalContent(m, similarList, isHydrating = false) {
 
   $('#detail-content').querySelectorAll('a.watch-link').forEach((a) => {
     a.addEventListener('click', (ev) => {
-      if (window.KadrTV && typeof window.KadrTV.openExternal === 'function') {
+      if (window.KadrTV) {
         ev.preventDefault();
-        window.KadrTV.openExternal(
-          a.dataset.tvUrl || a.href,
-          a.dataset.webUrl || a.href,
-          a.dataset.provider || ''
-        );
+        const tvUrl = a.dataset.tvUrl || a.href;
+        const webUrl = a.dataset.webUrl || a.href;
+        const provider = a.dataset.provider || '';
+        const title = a.dataset.title || '';
+        if (typeof window.KadrTV.openExternalWithTitle === 'function') {
+          window.KadrTV.openExternalWithTitle(tvUrl, webUrl, provider, title);
+        } else if (typeof window.KadrTV.openExternal === 'function') {
+          window.KadrTV.openExternal(tvUrl, webUrl, provider);
+        }
       }
     });
   });

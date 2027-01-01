@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from deeplinks import build_android_tv_intent
 from providers import MONETIZATION_LABELS, PL_PROVIDERS, PROVIDER_BY_SLUG
 
 TOKEN_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9]{2,}")
@@ -459,7 +460,8 @@ class CatalogEngine:
             enriched["interaction"] = interaction
         else:
             enriched["interaction"] = None
-        query = (movie.get("title_pl") or movie.get("original_title") or "").replace(" ", "%20")
+        raw_query = (movie.get("title_pl") or movie.get("original_title") or "").strip()
+        query = raw_query.replace(" ", "%20")
         offers = movie.get("offers") or [
             {"provider": slug, "monetization": "flatrate"}
             for slug in (movie.get("providers") or [])
@@ -475,16 +477,18 @@ class CatalogEngine:
             seen_keys.add((slug, mon))
             spec = PROVIDER_BY_SLUG.get(slug)
             if spec:
-                links.append(
-                    {
-                        "slug": spec.slug,
-                        "label": spec.label,
-                        "short_label": spec.short_label,
-                        "monetization": mon,
-                        "monetization_label": MONETIZATION_LABELS.get(mon, mon),
-                        "url": spec.search_url_template.format(query=query),
-                    }
-                )
+                link_entry: dict[str, Any] = {
+                    "slug": spec.slug,
+                    "label": spec.label,
+                    "short_label": spec.short_label,
+                    "monetization": mon,
+                    "monetization_label": MONETIZATION_LABELS.get(mon, mon),
+                    "url": spec.search_url_template.format(query=query),
+                }
+                tv_url = build_android_tv_intent(spec.slug, web_url="", query=raw_query)
+                if tv_url:
+                    link_entry["tv_url"] = tv_url
+                links.append(link_entry)
         enriched["provider_links"] = links
         raw_id = movie.get("tmdb_raw_id") or movie["tmdb_id"]
         tmdb_kind = "tv" if movie.get("media_type") == "tv" else "movie"

@@ -3,7 +3,11 @@ package pl.radarvod.tv;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -32,10 +36,10 @@ public class MainActivity extends Activity {
         PROVIDER_PACKAGES.put("disney_plus", new String[]{"com.disney.disneyplus"});
         PROVIDER_PACKAGES.put("apple_tv", new String[]{"com.apple.atve.androidtv.appletv", "com.apple.atve.sony.appletv"});
         PROVIDER_PACKAGES.put("skyshowtime", new String[]{"com.skyshowtime.skyshowtime.google"});
-        PROVIDER_PACKAGES.put("tvp_vod", new String[]{"pl.tvp.tvp_vod", "pl.tvp.vod"});
-        PROVIDER_PACKAGES.put("canal_plus", new String[]{"com.canalplus.mycanal", "pl.canalplus.online"});
+        PROVIDER_PACKAGES.put("tvp_vod", new String[]{"com.tvp.vodtv.tv", "pl.tvp.tvp_vod", "pl.tvp.vod"});
+        PROVIDER_PACKAGES.put("canal_plus", new String[]{"com.canal.android.canal", "com.canalplus.canalplus", "com.canalplus.mycanal", "pl.canalplus.online"});
         PROVIDER_PACKAGES.put("player", new String[]{"pl.tvn.player.tv", "pl.tvn.player"});
-        PROVIDER_PACKAGES.put("polsat_box_go", new String[]{"pl.cyfrowypolsat.cpgo"});
+        PROVIDER_PACKAGES.put("polsat_box_go", new String[]{"pl.cyfrowypolsat.cpgo", "pl.polsatbox.go"});
         PROVIDER_PACKAGES.put("cda_premium", new String[]{"pl.cda.tv", "pl.cda"});
         PROVIDER_PACKAGES.put("rakuten_tv", new String[]{"tv.wuaki.apptv", "tv.wuaki"});
         PROVIDER_PACKAGES.put("arte", new String[]{"tv.arte.plus7"});
@@ -118,26 +122,51 @@ public class MainActivity extends Activity {
         );
     }
 
-    private void launchExternal(String tvUrl, String fallbackWebUrl, String providerSlug) {
+    private void launchExternal(String tvUrl, String fallbackWebUrl, String providerSlug, String title) {
         runOnUiThread(() -> {
-            // 1. Try Android TV intent:// URI directly (e.g. Prime Video / HBO Max deep links)
-            if (tvUrl != null && tvUrl.startsWith("intent://")) {
-                if (tryStartIntentUri(tvUrl, providerSlug)) {
+            String[] pkgs = PROVIDER_PACKAGES.get(providerSlug);
+            boolean isKnownVod = pkgs != null && pkgs.length > 0;
+
+            // 1. Try Android TV intent: URI directly (deep links for Prime, HBO, Netflix, CDA, TVP VOD, etc.)
+            if (tvUrl != null && tvUrl.startsWith("intent:")) {
+                if (tryStartIntentUri(tvUrl, providerSlug, title)) {
                     return;
                 }
             }
 
-            // 2. Try direct URL targeted at installed Android TV provider package
-            String targetUrl = (fallbackWebUrl != null && !fallbackWebUrl.isEmpty()) ? fallbackWebUrl : tvUrl;
-            if (targetUrl != null && !targetUrl.isEmpty()) {
-                String[] pkgs = PROVIDER_PACKAGES.get(providerSlug);
-                if (pkgs != null) {
-                    for (String pkg : pkgs) {
-                        if (tryStartView(targetUrl, pkg)) {
-                            return;
-                        }
+            // 2. Try non-intent tvUrl (e.g. cdapltv:// or direct app link) targeted at installed provider TV packages
+            if (tvUrl != null && !tvUrl.isEmpty() && !tvUrl.startsWith("intent:") && isKnownVod) {
+                for (String pkg : pkgs) {
+                    if (tryStartView(tvUrl, pkg)) {
+                        return;
                     }
                 }
+            }
+
+            // 3. Try fallbackWebUrl targeted strictly at installed provider TV packages
+            String targetUrl = (fallbackWebUrl != null && !fallbackWebUrl.isEmpty()) ? fallbackWebUrl : tvUrl;
+            if (targetUrl != null && !targetUrl.isEmpty() && !targetUrl.startsWith("intent:") && isKnownVod) {
+                for (String pkg : pkgs) {
+                    if (tryStartView(targetUrl, pkg)) {
+                        return;
+                    }
+                }
+            }
+
+            // 4. For known VOD providers: launch the installed Android TV app directly instead of a web browser
+            if (isKnownVod) {
+                if (tryLaunchProviderApp(pkgs, title)) {
+                    return;
+                }
+                // App not installed on this TV: open Google Play Store listing for the primary TV package
+                if (tryStartView("market://details?id=" + pkgs[0], null)) {
+                    Toast.makeText(MainActivity.this, "Zainstaluj aplikację ze Sklepu Play", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+
+            // 5. Fallback for non-VOD links (e.g. TMDB) or if Play Store is unavailable
+            if (targetUrl != null && !targetUrl.isEmpty() && !targetUrl.startsWith("intent:")) {
                 if (tryStartView(targetUrl, null)) {
                     return;
                 }
@@ -147,32 +176,99 @@ public class MainActivity extends Activity {
         });
     }
 
-    private boolean tryStartIntentUri(String intentUri, String providerSlug) {
+    private boolean tryStartIntentUri(String intentUri, String providerSlug, String title) {
         try {
             Intent parsed = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME);
             parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Uri dataUri = parsed.getData();
+            String dataStr = dataUri != null ? dataUri.toString() : "";
+            boolean isGenericAppLaunch =
+                (Intent.ACTION_MAIN.equals(parsed.getAction()) && dataUri == null)
+                || "cdapltv://pl.cda.tv/start".equals(dataStr)
+                || "https://vod.tvp.pl/deeplink".equals(dataStr);
 
             // If intent has no explicit package (e.g. HBO Max universal link), try provider TV packages first
-            if (parsed.getPackage() == null) {
-                String[] pkgs = PROVIDER_PACKAGES.get(providerSlug);
+            String[] pkgs = PROVIDER_PACKAGES.get(providerSlug);
+            if (parsed.getPackage() == null && pkgs != null) {
+                for (String pkg : pkgs) {
+                    try {
+                        Intent targeted = new Intent(parsed);
+                        targeted.setPackage(pkg);
+                        startActivity(targeted);
+                        if (isGenericAppLaunch) {
+                            notifyAppOpenedForTitle(title);
+                        }
+                        return true;
+                    } catch (ActivityNotFoundException ignored) {
+                    }
+                }
+            }
+
+            try {
+                startActivity(parsed);
+                if (isGenericAppLaunch) {
+                    notifyAppOpenedForTitle(title);
+                }
+                return true;
+            } catch (ActivityNotFoundException firstErr) {
+                // If explicit package in intent wasn't installed, try alternate known packages for this provider
                 if (pkgs != null) {
+                    String originalPkg = parsed.getPackage();
                     for (String pkg : pkgs) {
+                        if (pkg.equals(originalPkg)) continue;
                         try {
-                            Intent targeted = new Intent(parsed);
-                            targeted.setPackage(pkg);
-                            startActivity(targeted);
+                            Intent alt = new Intent(parsed);
+                            alt.setComponent(null);
+                            alt.setPackage(pkg);
+                            startActivity(alt);
+                            if (isGenericAppLaunch) {
+                                notifyAppOpenedForTitle(title);
+                            }
                             return true;
                         } catch (ActivityNotFoundException ignored) {
                         }
                     }
                 }
+                return false;
             }
-
-            startActivity(parsed);
-            return true;
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    private boolean tryLaunchProviderApp(String[] packages, String title) {
+        PackageManager pm = getPackageManager();
+        for (String pkg : packages) {
+            Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
+            if (launch == null) {
+                launch = pm.getLaunchIntentForPackage(pkg);
+            }
+            if (launch != null) {
+                try {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(launch);
+                    notifyAppOpenedForTitle(title);
+                    return true;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private void notifyAppOpenedForTitle(String title) {
+        if (title == null || title.trim().isEmpty()) {
+            return;
+        }
+        String cleanTitle = title.trim();
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Kadr", cleanTitle));
+            }
+        } catch (Exception ignored) {
+        }
+        Toast.makeText(MainActivity.this, "Wyszukaj w aplikacji: " + cleanTitle, Toast.LENGTH_LONG).show();
     }
 
     private boolean tryStartView(String url, String packageName) {
@@ -204,7 +300,7 @@ public class MainActivity extends Activity {
             if (host.equals("radarvod.pl") || host.endsWith(".radarvod.pl")) {
                 return false;
             }
-            activity.launchExternal(uri.toString(), uri.toString(), "");
+            activity.launchExternal(uri.toString(), uri.toString(), "", "");
             return true;
         }
 
@@ -224,7 +320,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openExternal(String tvUrl, String fallbackWebUrl, String providerSlug) {
-            activity.launchExternal(tvUrl, fallbackWebUrl, providerSlug != null ? providerSlug : "");
+            activity.launchExternal(tvUrl, fallbackWebUrl, providerSlug != null ? providerSlug : "", "");
+        }
+
+        @JavascriptInterface
+        public void openExternalWithTitle(String tvUrl, String fallbackWebUrl, String providerSlug, String title) {
+            activity.launchExternal(
+                tvUrl,
+                fallbackWebUrl,
+                providerSlug != null ? providerSlug : "",
+                title != null ? title : ""
+            );
         }
     }
 }

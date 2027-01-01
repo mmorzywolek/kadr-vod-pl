@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2027-01-01
+
+### Added
+- Native Android TV `intent://` deep-link synthesis for Polish VOD platforms without JustWatch Android TV links: CDA Premium (`cdapltv://pl.cda.tv/video/<id>` and `/start`), TVP VOD (`https://vod.tvp.pl/deeplink/...`), CANAL+ (`com.canal.android.canal`), Player, and Polsat Box Go.
+- Direct Android TV app launch fallback (`LEANBACK_LAUNCHER`) and Google Play Store fallback (`market://`) in `MainActivity.java` (v1.1.0) so Polish VOD platforms open directly in their native TV apps instead of a web browser.
+- Android 11+ `<queries>` declarations in `AndroidManifest.xml` for `LEANBACK_LAUNCHER`, `LAUNCHER`, `cdapltv`, and `market` intents.
+- `openExternalWithTitle` JS bridge passing movie titles to the Android TV wrapper for search toast/clipboard hints when no direct title deep link exists.
+
+### Fixed
+- Corrected Android TV package names for TVP VOD (`com.tvp.vodtv.tv`) and CANAL+ (`com.canal.android.canal`) in `android-tv/`.
+- Switched Prime Video Android TV search fallback to `app.primevideo.com` (matching `com.amazon.amazonvideo.livingroom` intent filter) and added `"wuaki"` mapping for Rakuten TV in `deeplinks.py`.
+- Populated default Android TV `tv_url` intents in `recommender._attach_links` and `apply_deeplinks_to_movie` even for cached JustWatch entries or titles without JustWatch offers.
+
 ## [2.2.0] - 2027-01-01
 
 ### Added
@@ -49,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Full PL catalog synchronization via TMDB API (`watch_region=PL`) merged with official IMDb ratings (`title.ratings.tsv.gz`).
 - Quick calibration mode, personalized recommendations with explanations, mood search, and platform/monetization filters (`flatrate`, `free`, `rent`, `buy`).
 
-[Unreleased]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mmorzywolek/kadr-vod-pl/compare/v1.0.0...v2.0.0
