@@ -1859,6 +1859,21 @@ function bindEvents() {
     if (e.target.id === 'pair-tv-modal') closeModal('#pair-tv-modal');
   });
 
+  $('#pair-tv-input').addEventListener('input', (e) => {
+    const input = e.target;
+    const caret = input.selectionStart ?? input.value.length;
+    const alnumBefore = input.value.slice(0, caret).replace(/[^a-zA-Z0-9]/g, '').length;
+    const clean = input.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6);
+    const formatted = clean.length > 3 ? `${clean.slice(0, 3)}-${clean.slice(3)}` : clean;
+    if (input.value !== formatted) {
+      input.value = formatted;
+      const nextPos = Math.min(formatted.length, alnumBefore > 3 ? alnumBefore + 1 : alnumBefore);
+      try {
+        input.setSelectionRange(nextPos, nextPos);
+      } catch (_) {}
+    }
+  });
+
   $('#pair-tv-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errBox = $('#pair-tv-error');

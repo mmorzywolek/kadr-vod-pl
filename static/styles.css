@@ -396,6 +396,7 @@ body:not(.tv-mode) .side-rail:hover .rail-count,
 #pair-tv-input {
   font-family: var(--font-code);
   letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 #login-email:focus,
